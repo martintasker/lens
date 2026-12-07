@@ -29,3 +29,14 @@ Need a camera selection facility.
 Needs to work on Mac OS (only) in native mode. Can be in C++, Rust or most suitable language.
 
 Program will be developed in steps.
+
+## Building
+
+SwiftPM is not used: the machine has only the Command Line Tools (Swift 5.4),
+where SwiftPM, XCTest and the Metal shader compiler are unavailable. Instead:
+
+    ./build.sh          # builds build/Lens.app
+    ./build.sh run      # build and launch
+    ./build.sh checks   # build and run the unit checks (Sources/LensChecks)
+
+Metal shaders are compiled at runtime from source strings for the same reason.
