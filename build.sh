@@ -22,5 +22,6 @@ swiftc -O -o "$APP/Contents/MacOS/Lens" \
 cp Resources/Info.plist "$APP/Contents/Info.plist"
 codesign --force --sign - "$APP" >/dev/null 2>&1 || true
 
-[ "$1" = run ] && exec "$APP/Contents/MacOS/Lens"
+# Launch via LaunchServices so the camera permission is attributed to Lens itself.
+[ "$1" = run ] && exec open -W "$APP"
 exit 0
