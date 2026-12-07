@@ -6,6 +6,16 @@ final class Renderer: NSObject, MTKViewDelegate {
     /// Supplies the newest camera frame; called once per draw on the main thread.
     var frameProvider: (() -> CVPixelBuffer?)?
 
+    var rotate180 = true
+    var invert = false
+
+    /// Must match `Uniforms` in Shaders.swift.
+    private struct Uniforms {
+        var scale: SIMD2<Float>
+        var rotate180: Float
+        var invert: Float
+    }
+
     private let device: MTLDevice
     private let queue: MTLCommandQueue
     private let pipeline: MTLRenderPipelineState
@@ -60,11 +70,13 @@ final class Renderer: NSObject, MTKViewDelegate {
             let imageAspect = Float(tex.width) / Float(tex.height)
             let viewAspect = Float(w / h)
             // Fit the image inside the view, preserving aspect ratio.
-            var scale = imageAspect > viewAspect
+            let scale = imageAspect > viewAspect
                 ? SIMD2<Float>(1, viewAspect / imageAspect)
                 : SIMD2<Float>(imageAspect / viewAspect, 1)
+            var uniforms = Uniforms(scale: scale, rotate180: rotate180 ? 1 : 0, invert: invert ? 1 : 0)
             enc.setRenderPipelineState(pipeline)
-            enc.setVertexBytes(&scale, length: MemoryLayout<SIMD2<Float>>.size, index: 0)
+            enc.setVertexBytes(&uniforms, length: MemoryLayout<Uniforms>.size, index: 0)
+            enc.setFragmentBytes(&uniforms, length: MemoryLayout<Uniforms>.size, index: 0)
             enc.setFragmentTexture(tex, index: 0)
             enc.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4)
         }
