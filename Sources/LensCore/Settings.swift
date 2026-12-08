@@ -3,6 +3,8 @@ struct Settings: Equatable {
     /// "Neutral" mode: turn the (upside-down) camera image round by 180 degrees.
     var rotate180 = true
     var invert = false
+    /// Debug overlay (page outline etc.).
+    var debugOverlay = false
 
     static let defaults = Settings()
 
@@ -12,6 +14,7 @@ struct Settings: Equatable {
         switch action {
         case .toggleRotate180: rotate180.toggle(); return "Rotate 180°: \(rotate180 ? "on" : "off")"
         case .toggleInvert:    invert.toggle();    return "Invert: \(invert ? "on" : "off")"
+        case .toggleDebug:     debugOverlay.toggle(); return "Debug overlay: \(debugOverlay ? "on" : "off")"
         case .reset:           self = .defaults;   return "Reset to defaults"
         default:               return nil
         }
@@ -19,7 +22,7 @@ struct Settings: Equatable {
 
     // MARK: Persistence (plain dictionary, so UserDefaults can hold it)
 
-    var dictionary: [String: Bool] { ["rotate180": rotate180, "invert": invert] }
+    var dictionary: [String: Bool] { ["rotate180": rotate180, "invert": invert, "debugOverlay": debugOverlay] }
 
     init() {}
 
@@ -27,5 +30,6 @@ struct Settings: Equatable {
         self.init()
         rotate180 = dictionary["rotate180"] ?? rotate180
         invert = dictionary["invert"] ?? invert
+        debugOverlay = dictionary["debugOverlay"] ?? debugOverlay
     }
 }

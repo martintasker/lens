@@ -17,6 +17,9 @@ check(Settings(dictionary: [:]) == Settings.defaults, "empty dictionary gives de
 _ = s.apply(.reset)
 check(s == Settings.defaults, "reset restores defaults")
 
+check(s.apply(.toggleDebug) == "Debug overlay: on" && s.debugOverlay, "toggle debug overlay")
+check(Settings(dictionary: s.dictionary).debugOverlay, "debug overlay persists")
+
 // Key bindings: only left-hand keys 1-4, q-r, a-f, z-c (ANSI key codes)
 let allowed: Set<UInt16> = [18, 19, 20, 21,   // 1-4
                             12, 13, 14, 15,   // q w e r
@@ -32,5 +35,63 @@ check(snapshotFilename(for: Date(timeIntervalSince1970: 0), timeZone: utc) == "l
       "snapshot filename format")
 check(snapshotFilename(for: Date(timeIntervalSince1970: 0.5), timeZone: utc) != snapshotFilename(for: Date(timeIntervalSince1970: 0), timeZone: utc),
       "snapshot names differ within a second")
+
+// Geometry
+let unit = Quad(Point2(0, 0), Point2(1, 0), Point2(1, 1), Point2(0, 1))
+check(abs(unit.area - 1) < 1e-9, "unit quad area")
+check(unit.contains(Point2(0.5, 0.5)) && !unit.contains(Point2(1.5, 0.5)), "quad contains")
+let shuffled = orderedQuad([Point2(1, 1), Point2(0, 0), Point2(0, 1), Point2(1, 0)])
+check(shuffled == unit, "orderedQuad puts corners TL TR BR BL")
+let hull = convexHull([Point2(0, 0), Point2(1, 0), Point2(1, 1), Point2(0, 1), Point2(0.5, 0.5), Point2(0.2, 0.9)])
+check(hull.count == 4 && abs(polygonArea(hull) - 1) < 1e-9, "convex hull drops interior points")
+let mq = maxAreaQuad(inConvex: convexHull([Point2(0, 0), Point2(1, 0), Point2(1, 1), Point2(0, 1), Point2(0.5, -0.02), Point2(1.02, 0.5)]))!
+check(abs(mq.area - 1) < 0.05, "max-area quad finds the corners")
+let rightHalf = clip(hull, lineFrom: Point2(0.5, 0), to: Point2(0.5, 1), keepPositive: false)
+check(abs(polygonArea(rightHalf) - 0.5) < 1e-9, "clip halves the square")
+
+// Layout
+let fit = fitRect(contentAspect: 2, viewWidth: 100, viewHeight: 100)
+check(fit.width == 100 && fit.height == 50 && fit.y == 25, "fitRect letterbox")
+let vp = viewPoint(forReaderPoint: Point2(0, 0), contentAspect: 1, viewWidth: 100, viewHeight: 100, rotated180: true)
+check(vp.x == 0 && vp.y == 100, "reader top-left maps to view top-left when rotated")
+let vp2 = viewPoint(forReaderPoint: Point2(0, 0), contentAspect: 1, viewWidth: 100, viewHeight: 100, rotated180: false)
+check(vp2.x == 100 && vp2.y == 0, "reader top-left maps to view bottom-right when not rotated")
+
+// Page detection on a synthetic scene: tan desk, cream page with dark text lines
+func scene(page: (Int, Int, Int, Int)) -> RGBAImage {
+    var img = RGBAImage(width: 320, height: 180, fill: (214, 186, 148))
+    img.fillRect(x0: page.0, y0: page.1, x1: page.2, y1: page.3, color: (236, 232, 222))
+    var y = page.1 + 8
+    while y < page.3 - 8 { img.fillRect(x0: page.0 + 10, y0: y, x1: page.2 - 10, y1: y + 2, color: (40, 40, 40)); y += 7 }
+    return img
+}
+let found = PageDetector.detectSpread(scene(page: (60, 20, 260, 160)))
+check(found != nil, "finds the synthetic page")
+if let f = found {
+    check(abs(f.spread.corners[0].x - 60.0 / 320) < 0.03 && abs(f.spread.corners[2].x - 260.0 / 320) < 0.03, "synthetic page x extent")
+    check(abs(f.spread.corners[0].y - 20.0 / 180) < 0.03 && abs(f.spread.corners[2].y - 160.0 / 180) < 0.03, "synthetic page y extent")
+    check(f.confidence > 0.8, "solid page has high confidence")
+}
+check(PageDetector.detectSpread(RGBAImage(width: 320, height: 180, fill: (214, 186, 148))) == nil, "bare desk has no page")
+
+// Tracker
+func result(_ shift: Double, conf: Double = 1) -> SpreadResult {
+    let q = Quad(Point2(0.2 + shift, 0.1), Point2(0.8 + shift, 0.1), Point2(0.8 + shift, 0.9), Point2(0.2 + shift, 0.9))
+    return SpreadResult(hull: q.corners, spread: q, areaFraction: 0.5, confidence: conf, aspect: 16.0 / 9)
+}
+let tracker = PageTracker()
+check(tracker.update(nil, at: 0) == nil, "no model before any detection")
+check(tracker.update(result(0), at: 0.1) != nil, "first detection creates the model")
+tracker.update(result(0.02), at: 0.2)
+check(abs(tracker.model!.spread.corners[0].x - 0.208) < 1e-9, "small change is blended (40%)")
+tracker.update(result(0.5), at: 0.3)
+check(abs(tracker.model!.spread.corners[0].x - 0.208) < 1e-9, "isolated jump is ignored")
+tracker.update(result(0.0), at: 0.4)
+check(tracker.model!.spread.corners[0].x < 0.25, "model carries on after the outlier")
+for t in 0..<3 { tracker.update(result(0.5), at: 0.5 + Double(t) * 0.1) }
+check(abs(tracker.model!.spread.corners[0].x - 0.7) < 1e-9, "persistent new layout re-locks")
+tracker.update(result(0.5, conf: 0.1), at: 1.0)
+check(tracker.model != nil, "low-confidence frame holds the last model")
+check(tracker.update(nil, at: 5.0) == nil, "model drops after a long dropout")
 
 if failures == 0 { print("all checks passed") } else { exit(1) }

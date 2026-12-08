@@ -38,6 +38,9 @@ where SwiftPM, XCTest and the Metal shader compiler are unavailable. Instead:
     ./build.sh          # builds build/Lens.app
     ./build.sh run      # build and launch
     ./build.sh checks   # build and run the unit checks (Sources/LensChecks)
+    ./build.sh run --input samples/raw3.png            # a still image instead of the camera
+    ./build.sh run --input FILE --screenshot OUT.png   # render the window to a PNG and quit
+    ./build.sh analyze OUTDIR IMAGE...                 # offline page analysis with debug drawings
 
 Metal shaders are compiled at runtime from source strings for the same reason.
 

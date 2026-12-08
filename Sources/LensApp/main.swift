@@ -1,6 +1,7 @@
 import AppKit
 import AVFoundation
 import MetalKit
+import ImageIO
 
 /// Metal view that receives the single-key shortcuts.
 final class LensView: MTKView {
@@ -23,6 +24,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     var window: NSWindow!
     var renderer: Renderer!
     let camera = CameraManager()
+    let analyzer = PageAnalyzer()
+    let overlay = OverlayView(frame: .zero)
+    var overlayTimer: Timer?
+    /// Set by `--input file`: a still image stands in for the camera.
+    var stillFrame: CVPixelBuffer?
     var settings = Settings(dictionary:
         UserDefaults.standard.dictionary(forKey: "settings") as? [String: Bool] ?? [:]) {
         didSet {
@@ -41,7 +47,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             fatalError("Metal is not available on this machine")
         }
         self.renderer = renderer
-        renderer.frameProvider = { [camera] in camera.latestFrame() }
+        if let path = Self.inputPath {
+            guard let still = StillImage.load(path: path) else { fatalError("Cannot load image \(path)") }
+            stillFrame = still
+        }
+        let source: () -> CVPixelBuffer? = { [camera, stillFrame] in stillFrame ?? camera.latestFrame() }
+        renderer.frameProvider = source
+        analyzer.frameProvider = source
 
         view.onAction = { [weak self] in self?.perform($0) }
 
@@ -56,6 +68,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             toastLabel.centerXAnchor.constraint(equalTo: view.centerXAnchor),
             toastLabel.bottomAnchor.constraint(equalTo: view.bottomAnchor, constant: -30),
         ])
+
+        overlay.frame = view.bounds
+        overlay.autoresizingMask = [.width, .height]
+        view.addSubview(overlay)
 
         statusLabel.textColor = .white
         statusLabel.font = .systemFont(ofSize: 16)
@@ -82,7 +98,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         buildMenus()
         camera.onChange = { [weak self] in self?.cameraChanged() }
-        camera.start()
+        if stillFrame == nil { camera.start() } else { window.title = "Lens - \((Self.inputPath! as NSString).lastPathComponent)" }
+        analyzer.start()
+        if let path = Self.screenshotPath {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { [weak self] in self?.writeScreenshot(to: path) }
+        }
+        overlayTimer = Timer.scheduledTimer(withTimeInterval: 1 / 30.0, repeats: true) { [weak self] _ in
+            guard let self = self, self.settings.debugOverlay else { return }
+            self.overlay.show(self.analyzer.model)
+        }
         NSApp.activate(ignoringOtherApps: true)
     }
 
@@ -91,6 +115,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     func applySettings() {
         renderer.rotate180 = settings.rotate180
         renderer.invert = settings.invert
+        overlay.rotated180 = settings.rotate180
+        overlay.isHidden = !settings.debugOverlay
     }
 
     func perform(_ action: Action) {
@@ -165,14 +191,50 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if let device = sender.representedObject as? AVCaptureDevice { camera.select(device) }
     }
 
+    /// `--screenshot <file>`: after a moment, write the window contents (processed view plus
+    /// overlay) to a PNG and quit. Test aid, since the screen cannot be captured directly.
+    static var screenshotPath: String? {
+        let args = CommandLine.arguments
+        guard let i = args.firstIndex(of: "--screenshot"), i + 1 < args.count else { return nil }
+        return args[i + 1]
+    }
+
+    func writeScreenshot(to path: String) {
+        let size = window.contentView!.bounds.size
+        let w = Int(size.width), h = Int(size.height)
+        guard let base = renderer.renderImage(width: w, height: h),
+              let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0,
+                                  space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                  bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue)
+        else { print("screenshot failed"); NSApp.terminate(nil); return }
+        ctx.draw(base, in: CGRect(x: 0, y: 0, width: w, height: h))
+        overlay.show(analyzer.model)
+        overlay.layer?.render(in: ctx)
+        if let image = ctx.makeImage(),
+           let dest = CGImageDestinationCreateWithURL(URL(fileURLWithPath: path) as CFURL, "public.png" as CFString, 1, nil) {
+            CGImageDestinationAddImage(dest, image, nil)
+            CGImageDestinationFinalize(dest)
+            print("wrote \(path)")
+        }
+        NSApp.terminate(nil)
+    }
+
+    /// `--input <file>` on the command line.
+    static var inputPath: String? {
+        let args = CommandLine.arguments
+        guard let i = args.firstIndex(of: "--input"), i + 1 < args.count else { return nil }
+        return args[i + 1]
+    }
+
     func cameraChanged() {
+        if stillFrame != nil { return }
         statusLabel.stringValue = camera.statusMessage ?? ""
         statusLabel.isHidden = camera.statusMessage == nil
         window.title = camera.current.map { "Lens - \($0.localizedName)" } ?? "Lens"
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
-    func applicationWillTerminate(_ notification: Notification) { camera.stop() }
+    func applicationWillTerminate(_ notification: Notification) { camera.stop(); analyzer.stop() }
 }
 
 let app = NSApplication.shared

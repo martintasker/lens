@@ -1,0 +1,74 @@
+import CoreGraphics
+import Foundation
+import ImageIO
+
+// Offline analysis tool: runs the page analysis on still images and writes
+// overlay PNGs for inspection.  usage: lens-analyze <outdir> <image.png>...
+func writePNG(_ image: CGImage, to path: String) {
+    let dest = CGImageDestinationCreateWithURL(URL(fileURLWithPath: path) as CFURL, "public.png" as CFString, 1, nil)!
+    CGImageDestinationAddImage(dest, image, nil)
+    CGImageDestinationFinalize(dest)
+}
+
+func drawQuad(_ q: Quad, in ctx: CGContext, w: Int, h: Int, color: CGColor) {
+    ctx.setStrokeColor(color); ctx.setLineWidth(3)
+    for i in 0..<5 {
+        let p = q.corners[i % 4]
+        let pt = CGPoint(x: p.x * Double(w), y: Double(h) - p.y * Double(h))
+        i == 0 ? ctx.move(to: pt) : ctx.addLine(to: pt)
+    }
+    ctx.strokePath()
+}
+
+/// Tiles the images into a grid (4 columns) so many results can be judged at once.
+func contactSheet(_ images: [CGImage], cell: CGSize) -> CGImage? {
+    let cols = 4, rows = (images.count + cols - 1) / cols
+    guard let ctx = CGContext(data: nil, width: Int(cell.width) * cols, height: Int(cell.height) * rows,
+                              bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                              bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+    for (i, img) in images.enumerated() {
+        let x = CGFloat(i % cols) * cell.width, y = CGFloat(rows - 1 - i / cols) * cell.height
+        ctx.draw(img, in: CGRect(x: x + 1, y: y + 1, width: cell.width - 2, height: cell.height - 2))
+    }
+    return ctx.makeImage()
+}
+
+let args = CommandLine.arguments
+var results: [CGImage] = []
+let outDir = args[1]
+try FileManager.default.createDirectory(atPath: outDir, withIntermediateDirectories: true)
+for path in args.dropFirst(2) {
+    guard let frame = AnalysisFrame.load(path: path) else { print("cannot load \(path)"); continue }
+    let name = (path as NSString).lastPathComponent
+    guard let ctx = CGContext(data: nil, width: frame.width, height: frame.height, bitsPerComponent: 8,
+                              bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                              bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { continue }
+    ctx.draw(frame.image, in: CGRect(x: 0, y: 0, width: frame.width, height: frame.height))
+    // Tint paper-like pixels green to judge the mask.
+    let mask = PageDetector.paperMask(frame.rgba)
+    if let data = ctx.data?.assumingMemoryBound(to: UInt8.self) {
+        for y in 0..<frame.height { for x in 0..<frame.width where mask[x, y] == 1 {
+            // Bitmap context memory is top row first.
+            let i = (y * frame.width + x) * 4
+            data[i] = data[i] / 2; data[i + 1] = UInt8(min(255, Int(data[i + 1]) / 2 + 110)); data[i + 2] = data[i + 2] / 2
+        } }
+    }
+    if let r = PageDetector.detectSpread(frame.rgba) {
+        drawQuad(r.spread, in: ctx, w: frame.width, h: frame.height, color: CGColor(red: 1, green: 0, blue: 0, alpha: 1))
+        drawQuad(Quad(r.hull[0], r.hull[0], r.hull[0], r.hull[0]), in: ctx, w: frame.width, h: frame.height, color: .black)
+        ctx.setStrokeColor(CGColor(red: 1, green: 1, blue: 0, alpha: 1)); ctx.setLineWidth(1.5)
+        for (i, p) in (r.hull + [r.hull[0]]).enumerated() {
+            let pt = CGPoint(x: p.x * Double(frame.width), y: Double(frame.height) - p.y * Double(frame.height))
+            i == 0 ? ctx.move(to: pt) : ctx.addLine(to: pt)
+        }
+        ctx.strokePath()
+        print("\(name): area \(String(format: "%.2f", r.areaFraction)) conf \(String(format: "%.2f", r.confidence))")
+    } else { print("\(name): no page") }
+    print("\(name): mask covers \(String(format: "%.2f", Double(mask.count) / Double(frame.width * frame.height)))")
+    let out = ctx.makeImage()!
+    results.append(out)
+    writePNG(out, to: "\(outDir)/\(name)")
+}
+if let sheet = contactSheet(results, cell: CGSize(width: 480, height: 270)) {
+    writePNG(sheet, to: "\(outDir)/sheet.png")
+}

@@ -63,25 +63,53 @@ final class Renderer: NSObject, MTKViewDelegate {
               let drawable = view.currentDrawable,
               let cmd = queue.makeCommandBuffer(),
               let enc = cmd.makeRenderCommandEncoder(descriptor: pass) else { return }
-
-        if let buffer = frameProvider?(), let tex = texture(from: buffer) {
-            let w = viewSize.width > 0 ? viewSize.width : view.drawableSize.width
-            let h = viewSize.height > 0 ? viewSize.height : view.drawableSize.height
-            let imageAspect = Float(tex.width) / Float(tex.height)
-            let viewAspect = Float(w / h)
-            // Fit the image inside the view, preserving aspect ratio.
-            let scale = imageAspect > viewAspect
-                ? SIMD2<Float>(1, viewAspect / imageAspect)
-                : SIMD2<Float>(imageAspect / viewAspect, 1)
-            var uniforms = Uniforms(scale: scale, rotate180: rotate180 ? 1 : 0, invert: invert ? 1 : 0)
-            enc.setRenderPipelineState(pipeline)
-            enc.setVertexBytes(&uniforms, length: MemoryLayout<Uniforms>.size, index: 0)
-            enc.setFragmentBytes(&uniforms, length: MemoryLayout<Uniforms>.size, index: 0)
-            enc.setFragmentTexture(tex, index: 0)
-            enc.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4)
-        }
+        encode(into: enc, size: viewSize.width > 0 ? viewSize : view.drawableSize)
         enc.endEncoding()
         cmd.present(drawable)
         cmd.commit()
+    }
+
+    /// Draws the current frame with the current options.
+    private func encode(into enc: MTLRenderCommandEncoder, size: CGSize) {
+        guard let buffer = frameProvider?(), let tex = texture(from: buffer) else { return }
+        let imageAspect = Float(tex.width) / Float(tex.height)
+        let viewAspect = Float(size.width / size.height)
+        // Fit the image inside the view, preserving aspect ratio.
+        let scale = imageAspect > viewAspect
+            ? SIMD2<Float>(1, viewAspect / imageAspect)
+            : SIMD2<Float>(imageAspect / viewAspect, 1)
+        var uniforms = Uniforms(scale: scale, rotate180: rotate180 ? 1 : 0, invert: invert ? 1 : 0)
+        enc.setRenderPipelineState(pipeline)
+        enc.setVertexBytes(&uniforms, length: MemoryLayout<Uniforms>.size, index: 0)
+        enc.setFragmentBytes(&uniforms, length: MemoryLayout<Uniforms>.size, index: 0)
+        enc.setFragmentTexture(tex, index: 0)
+        enc.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4)
+    }
+
+    /// Renders the processed view offscreen at the given pixel size and returns it.
+    /// Used for tests and (later) for processed-view snapshots.
+    func renderImage(width: Int, height: Int) -> CGImage? {
+        let desc = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm, width: width, height: height, mipmapped: false)
+        desc.usage = [.renderTarget]
+        desc.storageMode = .shared
+        guard let target = device.makeTexture(descriptor: desc) else { return nil }
+        let pass = MTLRenderPassDescriptor()
+        pass.colorAttachments[0].texture = target
+        pass.colorAttachments[0].loadAction = .clear
+        pass.colorAttachments[0].clearColor = MTLClearColor(red: 0.08, green: 0.08, blue: 0.08, alpha: 1)
+        pass.colorAttachments[0].storeAction = .store
+        guard let cmd = queue.makeCommandBuffer(), let enc = cmd.makeRenderCommandEncoder(descriptor: pass) else { return nil }
+        encode(into: enc, size: CGSize(width: width, height: height))
+        enc.endEncoding()
+        cmd.commit()
+        cmd.waitUntilCompleted()
+
+        var bytes = [UInt8](repeating: 0, count: width * height * 4)
+        target.getBytes(&bytes, bytesPerRow: width * 4, from: MTLRegionMake2D(0, 0, width, height), mipmapLevel: 0)
+        let info = CGBitmapInfo.byteOrder32Little.rawValue | CGImageAlphaInfo.noneSkipFirst.rawValue
+        guard let provider = CGDataProvider(data: Data(bytes) as CFData) else { return nil }
+        return CGImage(width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: width * 4,
+                       space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGBitmapInfo(rawValue: info),
+                       provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent)
     }
 }
