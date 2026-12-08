@@ -24,6 +24,9 @@ final class Renderer: NSObject, MTKViewDelegate {
         mapsTexture.replace(region: MTLRegionMake2D(0, 0, AnalysisMaps.width, AnalysisMaps.height), mipmapLevel: 0,
                             withBytes: maps.rgba, bytesPerRow: AnalysisMaps.width * 4)
     }
+    /// The reading hint to show (in the display frame) and when it began; fades out by itself.
+    var readingHint: (hint: ReadingHint, start: CFTimeInterval)?
+
     private var hasMaps = false
     private var uploadedMapsVersion = -1
     private let mapsTexture: MTLTexture
@@ -54,6 +57,12 @@ final class Renderer: NSObject, MTKViewDelegate {
         var rot: SIMD2<Float>
         var frameAspect: Float
         var pad: Float = 0
+        var hintOrigin: SIMD2<Float> = .zero
+        var hintAxis: SIMD2<Float> = .zero
+        var hintBoundary: Float = 0
+        var hintBand: Float = 1
+        var hintStrength: Float = 0
+        var hintDimLess: Float = 0
     }
 
     private let device: MTLDevice
@@ -135,6 +144,15 @@ final class Renderer: NSObject, MTKViewDelegate {
                                 gutterB: pageSide.map { SIMD2<Float>(Float($0.gutterBottom.x), Float($0.gutterBottom.y)) } ?? .zero,
                                 rot: SIMD2<Float>(Float(cos(r.angle)), Float(sin(r.angle))),
                                 frameAspect: Float(tex.width) / Float(tex.height))
+        if let (hint, start) = readingHint {
+            let strength = ReadingHint.strength(elapsed: CACurrentMediaTime() - start)
+            uniforms.hintOrigin = SIMD2<Float>(Float(hint.origin.x), Float(hint.origin.y))
+            uniforms.hintAxis = SIMD2<Float>(Float(hint.axis.x), Float(hint.axis.y))
+            uniforms.hintBoundary = Float(hint.boundary)
+            uniforms.hintBand = Float(hint.band)
+            uniforms.hintStrength = Float(strength)
+            uniforms.hintDimLess = hint.dimLess ? 1 : 0
+        }
         enc.setRenderPipelineState(pipeline)
         enc.setVertexBytes(&uniforms, length: MemoryLayout<Uniforms>.size, index: 0)
         enc.setFragmentBytes(&uniforms, length: MemoryLayout<Uniforms>.size, index: 0)

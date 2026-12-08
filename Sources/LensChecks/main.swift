@@ -312,6 +312,43 @@ for r in [turnedTop, turnedBottom] { for c in r.corners {
 check(inside, "zoomed views of a turned page stay within the page")
 check(abs(turnedFit.relative(turnedTop.corners[0]).y) < 1e-9 && abs(turnedFit.relative(turnedBottom.corners[2]).y - 1) < 1e-9, "top and bottom stops touch the page's own top and bottom edges")
 
+// Reading hint: where the eye left off after a scroll
+let hintTall = Framing.region(for: tallModel, target: .both, zoomStop: nil)
+let st0 = Framing.region(for: tallModel, target: .both, zoomStop: 0)
+let st1 = Framing.region(for: tallModel, target: .both, zoomStop: 1)
+if let down = ReadingHint.forScroll(from: st0, to: st1) {
+    check(down.dimLess, "scrolling down washes out the content above the old bottom edge")
+    let oldBottom = Point2(st1.cx, st0.cy + st0.h / 2)
+    check(abs(down.amount(at: oldBottom)) < 1e-9, "no wash at the old bottom edge")
+    check(down.amount(at: Point2(st1.cx, st1.cy - st1.h / 2 + 0.001)) > 0.99, "full wash at the top of the new view")
+    check(down.amount(at: Point2(st1.cx, st1.cy + st1.h / 2 - 0.001)) < 1e-9, "unseen content at the bottom is untouched")
+    let mid = down.amount(at: Point2(st1.cx, st0.cy + st0.h / 2 - down.band / 2))
+    check(mid > 0.3 && mid < 0.7, "the wash fades smoothly towards the old bottom edge (\(mid))")
+} else { check(false, "hint for scrolling down") }
+if let up = ReadingHint.forScroll(from: st1, to: st0) {
+    check(!up.dimLess, "scrolling up washes out the content below the old top edge")
+    check(up.amount(at: Point2(st0.cx, st0.cy + st0.h / 2 - 0.001)) > 0.99, "full wash at the bottom of the new view")
+    check(up.amount(at: Point2(st0.cx, st0.cy - st0.h / 2 + 0.001)) < 1e-9, "unseen content at the top is untouched")
+} else { check(false, "hint for scrolling up") }
+check(ReadingHint.forScroll(from: st0, to: st0) == nil, "no hint without a scroll")
+let farStop = Framing.zoomStopCount(for: tallModel, target: .both) - 1
+check(ReadingHint.forScroll(from: st0, to: Framing.region(for: tallModel, target: .both, zoomStop: farStop)) == nil, "no hint when the views do not overlap")
+// The same boundary holds in the display frame when the picture is turned 180 degrees
+if let h = ReadingHint.forScroll(from: st0, to: st1) {
+    let p = Point2(1.0, st1.cy - 0.05)
+    let q = Point2(16.0 / 9 - p.x, 1 - p.y)
+    check(abs(h.amount(at: p) - h.turned180(aspect: 16.0 / 9).amount(at: q)) < 1e-9, "hint is the same in a turned display")
+}
+// Turned pages: the boundary follows the page's own axis
+if let h = ReadingHint.forScroll(from: turnedTop, to: Framing.region(for: tallModel, target: .both, rectify: true, zoomStop: 1)) {
+    let n = Framing.region(for: tallModel, target: .both, rectify: true, zoomStop: 1)
+    check(abs(h.axis.x * h.axis.x + h.axis.y * h.axis.y - 1) < 1e-9 && abs(h.axis.x + sin(n.angle)) < 1e-9, "axis is the page's down direction")
+    check(h.amount(at: n.corners[0]) > 0.99, "top-left of the turned view is fully washed")
+} else { check(false, "hint on a turned page") }
+check(ReadingHint.strength(elapsed: 0) == 1 && ReadingHint.strength(elapsed: 1.0) == 1, "hint holds at full strength")
+check(abs(ReadingHint.strength(elapsed: 1.2 + 0.65) - 0.5) < 1e-9, "then fades linearly")
+check(ReadingHint.strength(elapsed: 3) == 0 && ReadingHint.isFinished(elapsed: 3), "and is gone after ~2.5 s")
+
 // Region animation
 let anim = RegionAnimator()
 let dest = ViewRegion(cx: 0.6, cy: 0.4, w: 0.8, h: 0.8, angle: 0.1, aspect: 16.0 / 9)

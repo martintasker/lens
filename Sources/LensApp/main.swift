@@ -150,6 +150,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         return Double(CVPixelBufferGetWidth(f)) / Double(CVPixelBufferGetHeight(f))
     }
 
+    /// The view of a page at one scroll stop (reader's frame).
+    func region(stop: Int?, page: PageTarget) -> ViewRegion {
+        Framing.region(for: analyzer.model, target: page, rectify: settings.rectify, frameAspect: frameAspect(),
+                       viewAspect: viewAspect(), zoomStop: stop)
+    }
+
+    /// Begins the wash-out of already-seen content after scrolling from one stop to another.
+    /// `elapsed` back-dates it (used by the headless test run, which captures mid-hint).
+    func startReadingHint(from: Int, to: Int, page: PageTarget, elapsed: Double = 0) {
+        guard let hint = ReadingHint.forScroll(from: region(stop: from, page: page), to: region(stop: to, page: page)) else { return }
+        let shown = settings.rotate180 ? hint : hint.turned180(aspect: frameAspect())
+        renderer.readingHint = (shown, CACurrentMediaTime() - elapsed)
+    }
+
     /// The window's width / height.
     func viewAspect() -> Double {
         let size = window.contentView?.bounds.size ?? CGSize(width: 16, height: 9)
@@ -193,9 +207,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         switch action {
         case .zoomUp, .zoomDown:
-            let n = zoomStopCount(model: analyzer.model, page: effectivePage())
+            let page = effectivePage()
+            let n = zoomStopCount(model: analyzer.model, page: page)
+            let before = zoom.stop(count: n)
             let message = action == .zoomUp ? zoom.up(count: n) : zoom.down(count: n)
             toast(message ?? "Page fits the window")
+            // Scrolling within the page: wash out what was already on screen, so it is easy to
+            // pick up where the eye left off.
+            if let b = before, let a = zoom.stop(count: n), a != b {
+                startReadingHint(from: b, to: a, page: page)
+            }
         case .cycleCamera:
             camera.cycle()
             toast(camera.current?.localizedName ?? "No camera")
@@ -290,6 +311,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let w = Int(size.width), h = Int(size.height)
         updateFraming()
         renderer.settleAnimation()
+        // Test aid: --scroll-from N (with --zoom M) captures 0.4 s into the reading hint of a scroll N -> M.
+        if let from = Self.argument(after: "--scroll-from").flatMap(Int.init), let to = zoom.stop(count: zoomStopCount(model: analyzer.model, page: effectivePage())) {
+            startReadingHint(from: from, to: to, page: effectivePage(), elapsed: 0.4)
+        }
         guard let base = renderer.renderImage(width: w, height: h),
               let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0,
                                   space: CGColorSpace(name: CGColorSpace.sRGB)!,

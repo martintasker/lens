@@ -193,7 +193,7 @@ Each commit builds, runs, and is independently reviewable. Tests are added where
 
 ## Roadmap beyond the initial series
 
-- **Page zoom (done):** `f` / `c` step through the page at full width (stops overlap by a fifth, so no line is skipped; the number of stops follows from the window and page shapes; one stop means the page already fits). `a` / `s` / `d` / `z` return to the whole page. Auto holds still while scrolled. Fine zoom and scroll on the arrow keys is still open.
+- **Page zoom (done):** `f` / `c` step through the page at full width (stops overlap by a fifth, so no line is skipped; the number of stops follows from the window and page shapes; one stop means the page already fits). `a` / `s` / `d` / `z` return to the whole page. Auto holds still while scrolled. After each scroll step the content that was already on screen is washed out toward the paper colour for ~2.5 s (1.2 s hold, 1.3 s fade), with a soft edge towards the old view's limit, so reading is easy to resume; it is anchored to the page, so it stays on the same words as the view glides (`ReadingHint`). Fine zoom and scroll on the arrow keys is still open.
 
 - **Zoom and scroll (arrow keys):** an extra pan/zoom applied on top of the page-framing view transform from commit 6. Arrows are on the right of the keyboard, which the user accepts for this occasional use. Open design questions for when it is built: zoom around the page centre or the pointer-less "reading position"; whether panning is clamped to the selected page; whether zoom resets when the page target changes.
 - **Snapshot of the processed view** (the raw-frame snapshot on `x` is done).

@@ -18,6 +18,12 @@ enum Shaders {
         float2 rot;       // region turn: (cos, sin) of its angle, clockwise on screen
         float frameAspect;// frame width / height
         float pad;
+        float2 hintOrigin;   // reading hint: page-anchored line marking where the previous view ended
+        float2 hintAxis;     //   unit "page down" direction (display frame, height units)
+        float hintBoundary;  //   distance of that line from the origin along the axis
+        float hintBand;      //   width of the soft edge
+        float hintStrength;  //   0 = off ... 1 = full
+        float hintDimLess;   //   1 = wash out the small side of the boundary, 0 = the large side
     };
 
     struct VertexOut {
@@ -25,6 +31,7 @@ enum Shaders {
         float2 uv;       // texture coordinate in the camera image
         float2 reader;   // position in the reader's frame (0...1, y down), for the maps
         float2 disp;     // position in the displayed frame (0...1); outside means off the picture
+        float2 hu;       // the same position in frame-height units, for the reading hint
     };
 
     vertex VertexOut vertexMain(uint vid [[vertex_id]], constant Uniforms &u [[buffer(0)]]) {
@@ -38,6 +45,7 @@ enum Shaders {
         float2 p = u.region.xy + float2(u.rot.x * local.x - u.rot.y * local.y, u.rot.y * local.x + u.rot.x * local.y);
         float2 uv = float2(p.x / u.frameAspect, p.y);
         out.disp = uv;
+        out.hu = p;
         out.uv = u.rotate180 > 0.5 ? 1.0 - uv : uv;
         out.reader = u.rotate180 > 0.5 ? uv : 1.0 - uv;
         return out;
@@ -72,6 +80,17 @@ enum Shaders {
         }
 
         if (u.invert > 0.5) { c = 1.0 - c; }
+
+        // Reading hint: wash out what was already on screen before the last scroll, towards the
+        // paper colour (white, or black when inverted), with a soft edge at the old view's limit.
+        if (u.hintStrength > 0.0) {
+            float d = dot(in.hu - u.hintOrigin, u.hintAxis);
+            float amount = u.hintDimLess > 0.5
+                ? 1.0 - smoothstep(u.hintBoundary - u.hintBand, u.hintBoundary, d)
+                : smoothstep(u.hintBoundary, u.hintBoundary + u.hintBand, d);
+            float3 paper = float3(u.invert > 0.5 ? 0.0 : 1.0);
+            c = mix(c, paper, 0.65 * amount * u.hintStrength);
+        }
         return float4(c, 1.0);
     }
     """
