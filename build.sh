@@ -19,7 +19,9 @@ APP=build/Lens.app
 mkdir -p "$APP/Contents/MacOS"
 swiftc -O -o "$APP/Contents/MacOS/Lens" \
     $(find Sources -name '*.swift' -not -path 'Sources/LensChecks/*')
+mkdir -p "$APP/Contents/Resources"
 cp Resources/Info.plist "$APP/Contents/Info.plist"
+cp Resources/Lens.icns "$APP/Contents/Resources/Lens.icns"
 codesign --force --sign - "$APP" >/dev/null 2>&1 || true
 
 # Launch via LaunchServices so the camera permission is attributed to Lens itself.

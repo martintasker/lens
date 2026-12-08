@@ -3,6 +3,7 @@
 <plist version="1.0">
 <dict>
     <key>CFBundleIdentifier</key><string>com.databatix.lens</string>
+    <key>CFBundleIconFile</key><string>Lens</string>
     <key>CFBundleName</key><string>Lens</string>
     <key>CFBundleExecutable</key><string>Lens</string>
     <key>CFBundlePackageType</key><string>APPL</string>
