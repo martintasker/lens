@@ -13,6 +13,8 @@ final class OverlayView: NSView {
     var rotated180 = true
     /// The part of the displayed image currently shown (display coordinates).
     var region = ViewRegion.full(aspect: 16.0 / 9)
+    /// When the page is shown flattened the camera-frame outlines no longer line up with the view.
+    var hideShapes = false
     /// For auto mode: the page currently chosen.
     var autoChoice: PageTarget?
     private let clipLayer = CAShapeLayer()
@@ -67,11 +69,15 @@ final class OverlayView: NSView {
         shapes.frame = bounds
         clipLayer.frame = bounds
         clipLayer.path = CGPath(rect: CGRect(x: fit.x, y: fit.y, width: fit.width, height: fit.height), transform: nil)
-        hullLayer.path = path(model.hull)
+        if hideShapes {
+            for l in [hullLayer, quadLayer, gutterLayer, leftLayer, rightLayer] { l.path = nil }
+        } else {
+            hullLayer.path = path(model.hull)
         quadLayer.path = path(model.spread.corners)
         leftLayer.path = model.left.map { path($0.corners) }
         rightLayer.path = model.right.map { path($0.corners) }
         gutterLayer.path = model.gutter.map { path([$0.top, $0.bottom]) }
+        }
         var text = String(format: model.gutter == nil ? " one page  conf %.2f " : " spread  conf %.2f ", model.confidence)
         if let l = model.focusLeft, let r = model.focusRight {
             text += String(format: " focus L %.2f R %.2f ", l, r)

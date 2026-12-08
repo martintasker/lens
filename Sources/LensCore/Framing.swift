@@ -64,7 +64,38 @@ struct ViewRegion: Equatable {
     }
 }
 
+/// What the renderer needs to show a page flattened: one mesh per page shown (two for a spread,
+/// side by side) and the size of the flat result, in the units the view region uses.
+struct WarpPlan {
+    var meshes: [DewarpMesh]
+    var flatWidth: Double { meshes.reduce(0) { $0 + $1.flatWidth } }
+    var flatHeight: Double { meshes.map { $0.flatHeight }.max() ?? 1 }
+    var version: Int { meshes.map { $0.version }.max() ?? 0 }
+}
+
+extension ViewRegion {
+    /// The same part of a flat page seen upside down: the view is turned half way round about its own
+    /// centre. (In flat-page space nothing else moves, unlike the camera frame, where turning the
+    /// picture also carries every position to the opposite side.)
+    func upsideDown() -> ViewRegion {
+        ViewRegion(cx: cx, cy: cy, w: w, h: h, angle: angle + .pi, aspect: aspect)
+    }
+}
+
 enum Framing {
+    /// The flattening plan for the chosen page(s), if the analysis has the meshes for it.
+    static func warpPlan(for model: PageModel?, target: PageTarget) -> WarpPlan? {
+        guard let m = model else { return nil }
+        let hasPair = m.gutter != nil && m.meshLeft != nil && m.meshRight != nil
+        switch target {
+        case .left:  return (hasPair ? m.meshLeft : m.meshSpread).map { WarpPlan(meshes: [$0]) }
+        case .right: return (hasPair ? m.meshRight : m.meshSpread).map { WarpPlan(meshes: [$0]) }
+        case .both, .auto:
+            if hasPair, let l = m.meshLeft, let r = m.meshRight { return WarpPlan(meshes: [l, r]) }
+            return m.meshSpread.map { WarpPlan(meshes: [$0]) }
+        }
+    }
+
     /// The part of the frame (reader's orientation) to show for the chosen target.
     ///
     /// - No page found: the whole frame.
@@ -77,9 +108,9 @@ enum Framing {
     /// page's full width at that stop of a top-to-bottom scroll; see `zoomStopCount`.
     static func region(for model: PageModel?, target: PageTarget, rectify: Bool = false,
                        frameAspect: Double = 16.0 / 9, viewAspect: Double = 16.0 / 9, zoomStop: Int? = nil,
-                       margin: Double = 0.03, minimumSize: Double = 0.25) -> ViewRegion {
+                       dewarp: Bool = false, margin: Double = 0.03, minimumSize: Double = 0.25) -> ViewRegion {
         let fit = fitRegion(for: model, target: target, rectify: rectify, frameAspect: frameAspect,
-                            margin: margin, minimumSize: minimumSize)
+                            margin: margin, minimumSize: minimumSize, dewarp: dewarp)
         guard let stop = zoomStop else { return fit }
         return zoomed(fit, stop: stop, viewAspect: viewAspect)
     }
@@ -90,10 +121,10 @@ enum Framing {
     /// Number of stops in the top-to-bottom scroll at full width: 1 when the page already fits
     /// (nothing to scroll), otherwise enough that consecutive stops overlap by about a fifth.
     static func zoomStopCount(for model: PageModel?, target: PageTarget, rectify: Bool = false,
-                              frameAspect: Double = 16.0 / 9, viewAspect: Double = 16.0 / 9) -> Int {
+                              frameAspect: Double = 16.0 / 9, viewAspect: Double = 16.0 / 9, dewarp: Bool = false) -> Int {
         guard model != nil else { return 1 }
         let fit = fitRegion(for: model, target: target, rectify: rectify, frameAspect: frameAspect,
-                            margin: 0.03, minimumSize: 0.25)
+                            margin: 0.03, minimumSize: 0.25, dewarp: dewarp)
         let v = visibleHeight(fit, viewAspect: viewAspect)
         guard v < fit.h * 0.98 else { return 1 }
         return max(2, Int(ceil((fit.h - v) / (0.8 * v))) + 1)
@@ -116,8 +147,13 @@ enum Framing {
     }
 
     private static func fitRegion(for model: PageModel?, target: PageTarget, rectify: Bool,
-                                  frameAspect: Double, margin: Double, minimumSize: Double) -> ViewRegion {
+                                  frameAspect: Double, margin: Double, minimumSize: Double, dewarp: Bool) -> ViewRegion {
         guard let m = model else { return .full(aspect: frameAspect) }
+        // Flattened: the view lives in flat-page space, where the page is an upright rectangle.
+        if dewarp, let plan = warpPlan(for: m, target: target) {
+            let w = plan.flatWidth, h = plan.flatHeight
+            return ViewRegion(cx: w / 2, cy: h / 2, w: w * (1 + 2 * margin), h: h * (1 + 2 * margin), angle: 0, aspect: m.aspect)
+        }
         let a = m.aspect
         let quad: Quad
         var estimate: AngleEstimate?

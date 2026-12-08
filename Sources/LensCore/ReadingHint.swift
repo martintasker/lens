@@ -47,9 +47,12 @@ struct ReadingHint: Equatable {
     /// The same hint seen in the display frame when the picture is shown turned through 180
     /// degrees from the reader's frame (neutral mode off): points and the axis flip together, so
     /// the distance along the axis, and with it the boundary, is unchanged.
-    func turned180(aspect: Double) -> ReadingHint {
+    func turned180(aspect: Double) -> ReadingHint { turned180(width: aspect, height: 1) }
+
+    /// As above, for a page of the given size turned about its own centre (flattened view).
+    func turned180(width: Double, height: Double) -> ReadingHint {
         var h = self
-        h.origin = Point2(aspect - origin.x, 1 - origin.y)
+        h.origin = Point2(width - origin.x, height - origin.y)
         h.axis = Point2(-axis.x, -axis.y)
         return h
     }

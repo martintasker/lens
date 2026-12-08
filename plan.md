@@ -1,6 +1,6 @@
 # Lens: Initial Implementation Plan
 
-Status: commits 1-6 are done (skeleton, camera, rotate/invert/keys, raw snapshot on `x`, app icon, maximized window, page analysis, spread geometry, page selection and framing). Commits 7 (focus and Auto), 8 (binarize) and 10 (rectify) and the page zoom (f / c) are done too; 9 (page-turn robustness) and 11-13 are still plans.
+Status: commits 1-6 are done (skeleton, camera, rotate/invert/keys, raw snapshot on `x`, app icon, maximized window, page analysis, spread geometry, page selection and framing). Commits 7 (focus and Auto), 8 (binarize), 10 (rectify), 11-12 (dewarp) and the page zoom (f / c) with its reading hint are done too; 9 (page-turn robustness) and 13 are still plans.
 
 Deviations from the plan so far (details in the commit messages):
 - **Detector:** Vision's document segmentation is not used. On open spreads it returned skewed or degenerate quads, so the primary detector is a saturation-based paper mask (cream page vs tan desk and skin) -> largest component -> convex hull -> max-area quad. All in pure Swift, unit-checked.
@@ -175,6 +175,9 @@ Each commit builds, runs, and is independently reviewable. Tests are added where
 - Key `4`.
 - **Done when:** a page rotated on the desk is brought upright within a few degrees, smoothly.
 
+### 11-12. Dewarp [done, as one piece; see below]
+- Built as: each page gets a 24x32 flattening mesh (`DewarpMesh`) mapping a flat page rectangle to positions in the camera frame; the shader looks every screen pixel up in it (RG32Float texture, manual bilinear read) and samples the camera image there, so binarize, rectify-free framing, scroll stops and the reading hint all work in flat-page space. **Primary method follows the text:** local line direction is measured in a 5x7 grid of windows (projection profile), fitted with a quadratic direction field (`OrientationField`), and the mesh is built by tracing a column down the page then rows along the lines (so lines come out straight and parallel however the page curls), with row lengths from a robust line fit to how far each row runs to each page edge, and the column sheared to match the gutter (a true straight vertical edge). **Fallback:** where there is too little text to fit a field (blank, table, diagram pages) a Coons patch from the page outline (its four sides, arclength-parameterised; used with the straight-sided perspective case too). Both pages of a spread share one flat size (undoing foreshortening of the nearer-looking page); in Both mode the two meshes sit side by side. Analysis ~31 ms per frame. Key `q`. Not done / known limits: foreshortening along rows is not corrected beyond the shared page size; where a page's outer edge is cut off by the frame the left margin can still slant (perspective can't be corrected without an edge to straighten); the outline fallback is noticeably weaker (lines can stay tilted); the debug overlay hides its outlines while flattened.
+- Original plan text for stage 1 / 2:
 ### 11. Dewarp, stage 1: perspective
 - Homography from the selected page's quad to an upright rectangle, rendered in the shader. Output aspect from the learned page aspect ratio.
 - Key `q`.

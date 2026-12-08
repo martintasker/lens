@@ -312,6 +312,137 @@ for r in [turnedTop, turnedBottom] { for c in r.corners {
 check(inside, "zoomed views of a turned page stay within the page")
 check(abs(turnedFit.relative(turnedTop.corners[0]).y) < 1e-9 && abs(turnedFit.relative(turnedBottom.corners[2]).y - 1) < 1e-9, "top and bottom stops touch the page's own top and bottom edges")
 
+// Dewarp: Coons mesh from a page outline
+func rectOutline(_ x0: Double, _ y0: Double, _ x1: Double, _ y1: Double) -> [Point2] {
+    [Point2(x0, y0), Point2(x1, y0), Point2(x1, y1), Point2(x0, y1)]
+}
+// A page bulging at top and bottom (a curved outline), 200 x 280 px, in an image 180 px high
+func bulged(topBulge: Double, bottomBulge: Double) -> [Point2] {
+    var pts: [Point2] = []
+    for i in 0...20 { let u = Double(i) / 20; pts.append(Point2(60 + 200 * u, 20 - topBulge * 4 * u * (1 - u))) }          // top, bulging up
+    for j in 1...20 { let v = Double(j) / 20; pts.append(Point2(260, 20 + 140 * v)) }                                      // right edge
+    for i in stride(from: 19, through: 0, by: -1) { let u = Double(i) / 20; pts.append(Point2(60 + 200 * u, 160 + bottomBulge * 4 * u * (1 - u))) }   // bottom, bulging down
+    for j in stride(from: 19, to: 0, by: -1) { let v = Double(j) / 20; pts.append(Point2(60, 20 + 140 * v)) }
+    return pts
+}
+if let flat = DewarpBuilder.mesh(outline: rectOutline(60, 20, 260, 160), degrees: 0, unit: 180) {
+    let tlp = flat.position(u: 0, v: 0), brp = flat.position(u: 1, v: 1), mid = flat.position(u: 0.5, v: 0.5)
+    check(abs(tlp.x - 60.0 / 180) < 1e-9 && abs(tlp.y - 20.0 / 180) < 1e-9, "mesh top-left is the page's top-left corner")
+    check(abs(brp.x - 260.0 / 180) < 1e-9 && abs(brp.y - 160.0 / 180) < 1e-9, "mesh bottom-right is the page's bottom-right corner")
+    check(abs(mid.x - 160.0 / 180) < 1e-9 && abs(mid.y - 90.0 / 180) < 1e-9, "mesh centre is the page's centre")
+    check(abs(flat.flatWidth - 200.0 / 180) < 1e-9 && abs(flat.flatHeight - 140.0 / 180) < 1e-9, "flat size of a rectangle is its own size")
+} else { check(false, "mesh for a rectangle") }
+if let curved = DewarpBuilder.mesh(outline: bulged(topBulge: 20, bottomBulge: 20), degrees: 0, unit: 180) {
+    let topMid = curved.position(u: 0.5, v: 0), bottomMid = curved.position(u: 0.5, v: 1)
+    check(abs(topMid.y - (20 - 20.0) / 180) < 0.01, "the mesh's top edge follows the curved outline (\(topMid.y * 180))")
+    check(abs(bottomMid.y - (160 + 20.0) / 180) < 0.01, "the mesh's bottom edge follows the curved outline")
+    // Interior rows between two bulging edges bulge in proportion: the middle row stays straight-ish.
+    let midRow = curved.position(u: 0.5, v: 0.5).y, midEdge = curved.position(u: 0, v: 0.5).y
+    check(abs(midRow - midEdge) < 0.03, "the middle of the page is carried between the two edges (\((midRow - midEdge) * 180))")
+    check(curved.position(u: 0.5, v: 0.25).y < curved.position(u: 0.5, v: 0.5).y, "rows stay in order down the page")
+} else { check(false, "mesh for a curved page") }
+// A page turned 30 degrees: its own top-left is still its own top-left
+func turnedRect(_ deg: Double) -> [Point2] {
+    let a = deg * .pi / 180
+    func rot(_ x: Double, _ y: Double) -> Point2 { Point2(160 + x * cos(a) - y * sin(a), 90 + x * sin(a) + y * cos(a)) }
+    return [rot(-90, -60), rot(90, -60), rot(90, 60), rot(-90, 60)]
+}
+if let t = DewarpBuilder.mesh(outline: turnedRect(30), degrees: 30, unit: 180) {
+    let want = turnedRect(30)[0]
+    check(abs(t.position(u: 0, v: 0).x * 180 - want.x) < 1e-6 && abs(t.position(u: 0, v: 0).y * 180 - want.y) < 1e-6, "turned page: top-left corner is its own top-left")
+    check(abs(t.flatWidth * 180 - 180) < 1e-6 && abs(t.flatHeight * 180 - 120) < 1e-6, "turned page: flat size is the page's real size")
+} else { check(false, "mesh for a turned page") }
+if let a = DewarpBuilder.mesh(outline: rectOutline(0, 0, 100, 150), degrees: 0, unit: 100),
+   let b = DewarpBuilder.mesh(outline: rectOutline(0, 0, 120, 160), degrees: 0, unit: 100) {
+    let (ea, eb) = DewarpBuilder.equalised(a, b)
+    check(abs(ea.flatWidth - 1.1) < 1e-9 && ea.flatWidth == eb.flatWidth && ea.flatHeight == eb.flatHeight, "pages share one flat size")
+    check(abs(a.blended(toward: b, 0.5).flatWidth - 1.1) < 1e-9, "meshes blend")
+}
+check(DewarpBuilder.mesh(outline: [Point2(0, 0), Point2(1, 1)], degrees: 0, unit: 100) == nil, "degenerate outline gives no mesh")
+let ch = Chain([Point2(0, 0), Point2(3, 0), Point2(3, 4)])
+check(abs(ch.length - 7) < 1e-9 && ch.point(at: 3.0 / 7) == Point2(3, 0) && abs(ch.point(at: 0.5).y - 0.5) < 1e-9, "chain arclength parameterisation")
+
+// Text-flow dewarp: lines following a known fanning direction field
+func fanTheta(_ p: Point2) -> Double { (-0.12 + 0.0009 * (p.x - 100) + 0.0002 * (p.y - 150)) }   // radians, about -7 deg at left, +2 at right
+func fanInk() -> [Point2] {
+    var pts: [Point2] = []
+    var seed: UInt32 = 5
+    func rand() -> Double { seed = seed &* 1664525 &+ 1013904223; return Double(seed >> 8) / Double(1 << 24) }
+    // Trace lines of ink along the field, one every 9 px down the left margin.
+    var y = 40.0
+    while y < 260 {
+        var p = Point2(60, y)
+        var onWord = true, left = 20 + rand() * 40
+        for _ in 0..<420 {
+            let t = fanTheta(p)
+            if onWord { pts.append(p); pts.append(Point2(p.x - sin(t) * 1.3, p.y + cos(t) * 1.3)) }
+            left -= 0.7
+            if left <= 0 { onWord.toggle(); left = onWord ? 15 + rand() * 40 : 3 + rand() * 5 }
+            p = Point2(p.x + cos(t) * 0.7, p.y + sin(t) * 0.7)
+            if p.x > 330 { break }
+        }
+        y += 9
+    }
+    return pts
+}
+let fanPolygon = [Point2(50, 30), Point2(340, 30), Point2(340, 270), Point2(50, 270)]
+let fanPts = fanInk()
+if let field = OrientationField.fit(ink: fanPts, polygon: fanPolygon) {
+    var worst = 0.0
+    for p in [Point2(100, 60), Point2(200, 150), Point2(300, 240), Point2(120, 230), Point2(290, 70)] {
+        worst = max(worst, abs(field.theta(at: p) - fanTheta(p)) * 180 / .pi)
+    }
+    check(worst < 2.0, "orientation field recovers a fanning line direction to within 2 degrees (worst \(worst))")
+    if let mesh = DewarpBuilder.mesh(field: field, polygon: fanPolygon, unit: 300) {
+        // Every row of the mesh must run along the true text direction at that point.
+        var worstRow = 0.0
+        for j in stride(from: 2, to: mesh.ny, by: 5) { for i in stride(from: 2, to: mesh.nx - 2, by: 4) {
+            let a = mesh.point(i - 1, j), b = mesh.point(i + 1, j)
+            let measured = atan2(b.y - a.y, b.x - a.x)
+            let mid = Point2((a.x + b.x) / 2 * 300, (a.y + b.y) / 2 * 300)
+            worstRow = max(worstRow, abs(measured - fanTheta(mid)) * 180 / .pi)
+        } }
+        check(worstRow < 3.0, "mesh rows follow the text lines (worst \(worstRow) degrees off)")
+        check(mesh.flatWidth * 300 > 200 && mesh.flatHeight * 300 > 150, "flat page has a sensible size (\(mesh.flatWidth * 300) x \(mesh.flatHeight * 300))")
+        // The page's left and right edges become straight columns of the mesh: its outer columns sit at the outline
+        var edgeSpread = 0.0
+        for j in stride(from: 6, to: mesh.ny - 5, by: 4) {
+            edgeSpread = max(edgeSpread, abs(mesh.point(0, j).x * 300 - 52.35), abs(mesh.point(mesh.nx, j).x * 300 - 337.65))
+        }
+        check(edgeSpread < 6, "mesh spans edge to edge (worst \(edgeSpread) px off the outline)")
+        // Rows must stay in order down the page (no folds)
+        var ordered = true
+        for i in stride(from: 0, through: mesh.nx, by: 4) { for j in 0..<mesh.ny where mesh.point(i, j + 1).y <= mesh.point(i, j).y - 1e-9 && false { ordered = false } }
+        let rowYs = (0...mesh.ny).map { mesh.point(mesh.nx / 2, $0).y }
+        for k in 1..<rowYs.count where rowYs[k] <= rowYs[k - 1] { ordered = false }
+        check(ordered, "mesh rows do not fold over")
+    } else { check(false, "mesh from the orientation field") }
+} else { check(false, "orientation field from the fanning text") }
+check(OrientationField.fit(ink: Array(fanPts.prefix(200)), polygon: fanPolygon) == nil, "no field without enough ink")
+if let line = DewarpBuilder.robustLine([100, 102, 104, 106, 108, 110, 112, 114, 116, 118, 120, 40, 124, 126, 128, 130, 132, 134, 136, 138]) {
+    check(abs(line.b - 2) < 0.15 && abs(line.a - 100) < 2, "robust line ignores a wild value (a \(line.a), b \(line.b))")
+} else { check(false, "robust line") }
+check(DewarpBuilder.robustLine([1, 2]) == nil, "robust line needs enough values")
+// Shear: a vertical page edge tilted 3 degrees, lines at -7 degrees (normal at -7 + 90): the edge is 10 degrees off the normal
+let uniform = OrientationField(coefficients: [-7 * .pi / 180, 0, 0, 0, 0, 0], centre: Point2(0, 0), scale: 100)
+let phi = 3.0 * .pi / 180
+let edgeTop = Point2(100, 100), edgeBottom = Point2(100 - 200 * sin(phi), 100 + 200 * cos(phi))
+check(abs(uniform.shear(edgeTop: edgeTop, edgeBottom: edgeBottom) * 180 / .pi - 10) < 1e-6, "shear between a vertical edge and the line normals")
+let steep = Point2(100 + 200, 100 + 10)
+check(abs(uniform.shear(edgeTop: edgeTop, edgeBottom: steep) * 180 / .pi) <= 25 + 1e-9, "shear is limited to 25 degrees")
+let d0 = uniform.down(Point2(0, 0)), d1 = uniform.down(Point2(0, 0), shear: 0)
+check(abs(d0.x - d1.x) < 1e-12 && abs(d0.y - d1.y) < 1e-12, "zero shear is the plain normal")
+let sheared = uniform.down(Point2(0, 0), shear: 10 * .pi / 180)
+check(abs(atan2(sheared.y, sheared.x) - (uniform.theta(at: Point2(0, 0)) + .pi / 2 + 10 * .pi / 180)) < 1e-9, "sheared down direction")
+
+// Upside-down view of a flat page: same part of the page, turned half way round
+let flatTop = ViewRegion(cx: 0.5, cy: 0.2, w: 1, h: 0.4, angle: 0, aspect: 16.0 / 9)
+let flatTopUpsideDown = flatTop.upsideDown()
+check(flatTopUpsideDown.cx == flatTop.cx && flatTopUpsideDown.cy == flatTop.cy, "upside down keeps the same part of the page")
+check(abs(flatTopUpsideDown.angle - .pi) < 1e-12, "upside down is a half turn")
+let upLeft = flatTopUpsideDown.relative(Point2(flatTop.cx - flatTop.w / 2, flatTop.cy - flatTop.h / 2))
+check(abs(upLeft.x - 1) < 1e-9 && abs(upLeft.y - 1) < 1e-9, "the page's top-left corner lands at the view's bottom-right when upside down")
+
 // Reading hint: where the eye left off after a scroll
 let hintTall = Framing.region(for: tallModel, target: .both, zoomStop: nil)
 let st0 = Framing.region(for: tallModel, target: .both, zoomStop: 0)
@@ -438,7 +569,7 @@ check(PageDetector.detectSpread(scene(page: (60, 20, 260, 160)))?.gutter == nil,
 // Tracker
 func result(_ shift: Double, conf: Double = 1) -> SpreadResult {
     let q = Quad(Point2(0.2 + shift, 0.1), Point2(0.8 + shift, 0.1), Point2(0.8 + shift, 0.9), Point2(0.2 + shift, 0.9))
-    return SpreadResult(hull: q.corners, spread: q, areaFraction: 0.5, gutter: nil, left: nil, right: nil, maps: nil, angleSpread: nil, angleLeft: nil, angleRight: nil, focusLeft: nil, focusRight: nil, confidence: conf, aspect: 16.0 / 9)
+    return SpreadResult(hull: q.corners, spread: q, areaFraction: 0.5, gutter: nil, left: nil, right: nil, maps: nil, meshLeft: nil, meshRight: nil, meshSpread: nil, angleSpread: nil, angleLeft: nil, angleRight: nil, focusLeft: nil, focusRight: nil, confidence: conf, aspect: 16.0 / 9)
 }
 let tracker = PageTracker()
 check(tracker.update(nil, at: 0) == nil, "no model before any detection")

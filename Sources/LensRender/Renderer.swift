@@ -27,6 +27,29 @@ final class Renderer: NSObject, MTKViewDelegate {
     /// The reading hint to show (in the display frame) and when it began; fades out by itself.
     var readingHint: (hint: ReadingHint, start: CFTimeInterval)?
 
+    /// Dewarp: the flattening mesh(es) for the page(s) shown; nil shows the picture as photographed.
+    /// Uploaded to a texture only when the meshes change.
+    func setWarp(_ plan: WarpPlan?) {
+        warpPlan = plan
+        guard let plan = plan, let first = plan.meshes.first else { return }
+        let width = plan.meshes.count * (first.nx + 1), height = first.ny + 1
+        if warpTexture.width != width || warpTexture.height != height {
+            let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rg32Float, width: width, height: height, mipmapped: false)
+            guard let t = device.makeTexture(descriptor: d) else { return }
+            warpTexture = t; uploadedWarpVersion = -1
+        }
+        guard plan.version != uploadedWarpVersion else { return }
+        uploadedWarpVersion = plan.version
+        var floats = [Float](); floats.reserveCapacity(width * height * 2)
+        for j in 0..<height { for mesh in plan.meshes { for i in 0...first.nx {
+            let p = mesh.point(i, j); floats.append(Float(p.x)); floats.append(Float(p.y))
+        } } }
+        warpTexture.replace(region: MTLRegionMake2D(0, 0, width, height), mipmapLevel: 0, withBytes: floats, bytesPerRow: width * 8)
+    }
+    private var warpPlan: WarpPlan?
+    private var warpTexture: MTLTexture
+    private var uploadedWarpVersion = -1
+
     private var hasMaps = false
     private var uploadedMapsVersion = -1
     private let mapsTexture: MTLTexture
@@ -63,6 +86,9 @@ final class Renderer: NSObject, MTKViewDelegate {
         var hintBand: Float = 1
         var hintStrength: Float = 0
         var hintDimLess: Float = 0
+        var warp: SIMD4<Float> = .zero
+        var warpSize: SIMD2<Float> = .zero
+        var pad2: SIMD2<Float> = .zero
     }
 
     private let device: MTLDevice
@@ -81,11 +107,14 @@ final class Renderer: NSObject, MTKViewDelegate {
                                                           height: AnalysisMaps.height, mipmapped: false)
         guard let mt = device.makeTexture(descriptor: md) else { return nil }
         mapsTexture = mt
+        let wd = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rg32Float, width: 1, height: 1, mipmapped: false)
+        guard let wt = device.makeTexture(descriptor: wd) else { return nil }
+        warpTexture = wt
 
         // Shaders are compiled from source at launch: the Metal toolchain is not installed.
-        guard let library = try? device.makeLibrary(source: Shaders.source, options: nil) else {
-            print("Failed to compile shaders"); return nil
-        }
+        let library: MTLLibrary
+        do { library = try device.makeLibrary(source: Shaders.source, options: nil) }
+        catch { print("Failed to compile shaders: \(error)"); return nil }
         let desc = MTLRenderPipelineDescriptor()
         desc.vertexFunction = library.makeFunction(name: "vertexMain")
         desc.fragmentFunction = library.makeFunction(name: "fragmentMain")
@@ -153,11 +182,16 @@ final class Renderer: NSObject, MTKViewDelegate {
             uniforms.hintStrength = Float(strength)
             uniforms.hintDimLess = hint.dimLess ? 1 : 0
         }
+        if let plan = warpPlan, let first = plan.meshes.first {
+            uniforms.warp = SIMD4<Float>(Float(plan.meshes.count), Float(first.nx), Float(first.ny), 1)
+            uniforms.warpSize = SIMD2<Float>(Float(plan.flatWidth), Float(plan.flatHeight))
+        }
         enc.setRenderPipelineState(pipeline)
         enc.setVertexBytes(&uniforms, length: MemoryLayout<Uniforms>.size, index: 0)
         enc.setFragmentBytes(&uniforms, length: MemoryLayout<Uniforms>.size, index: 0)
         enc.setFragmentTexture(tex, index: 0)
         enc.setFragmentTexture(mapsTexture, index: 1)
+        enc.setFragmentTexture(warpTexture, index: 2)
         enc.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4)
     }
 

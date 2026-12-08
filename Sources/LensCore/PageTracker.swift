@@ -13,6 +13,10 @@ struct PageModel {
     var focusRight: Double?
     /// Maps for binarising, smoothed over time.
     var maps: AnalysisMaps?
+    /// Flattening meshes (smoothed).
+    var meshLeft: DewarpMesh?
+    var meshRight: DewarpMesh?
+    var meshSpread: DewarpMesh?
     /// Rotation of the whole region and of each page (smoothed).
     var angleSpread: AngleEstimate?
     var angleLeft: AngleEstimate?
@@ -32,6 +36,11 @@ struct PageModel {
         return d
     }
 
+    private static func blend(_ a: DewarpMesh?, _ b: DewarpMesh?, _ t: Double) -> DewarpMesh? {
+        guard let a = a, let b = b else { return b }
+        return a.blended(toward: b, t)
+    }
+
     /// Angles are noisy frame to frame, so they are averaged more heavily than the geometry.
     private static func blend(_ a: AngleEstimate?, _ b: AngleEstimate?) -> AngleEstimate? {
         guard let a = a, let b = b else { return b }
@@ -47,6 +56,9 @@ struct PageModel {
         }
         // Sharpness is noisy frame to frame; average it more heavily than the geometry.
         if let a = maps, let b = m.maps { r.maps = a.blended(toward: b, 0.5) }
+        r.meshLeft = Self.blend(meshLeft, m.meshLeft, 0.4)
+        r.meshRight = Self.blend(meshRight, m.meshRight, 0.4)
+        r.meshSpread = Self.blend(meshSpread, m.meshSpread, 0.4)
         r.angleSpread = Self.blend(angleSpread, m.angleSpread)
         r.angleLeft = Self.blend(angleLeft, m.angleLeft)
         r.angleRight = Self.blend(angleRight, m.angleRight)
@@ -82,7 +94,12 @@ final class PageTracker {
     @discardableResult
     func update(_ result: SpreadResult?, at time: Double) -> PageModel? {
         let m = step(result, at: time)
-        if var mm = m, mm.maps != nil { version += 1; mm.maps?.version = version; model = mm; return mm }
+        if var mm = m, mm.maps != nil {
+            version += 1
+            mm.maps?.version = version
+            mm.meshLeft?.version = version; mm.meshRight?.version = version; mm.meshSpread?.version = version
+            model = mm; return mm
+        }
         return m
     }
 
@@ -91,7 +108,7 @@ final class PageTracker {
             return expireIfStale(at: time)
         }
         let measured = PageModel(spread: r.spread, hull: r.hull, gutter: r.gutter, left: r.left, right: r.right,
-                                 focusLeft: r.focusLeft, focusRight: r.focusRight, maps: r.maps, angleSpread: r.angleSpread, angleLeft: r.angleLeft, angleRight: r.angleRight, confidence: r.confidence, aspect: r.aspect)
+                                 focusLeft: r.focusLeft, focusRight: r.focusRight, maps: r.maps, meshLeft: r.meshLeft, meshRight: r.meshRight, meshSpread: r.meshSpread, angleSpread: r.angleSpread, angleLeft: r.angleLeft, angleRight: r.angleRight, confidence: r.confidence, aspect: r.aspect)
 
         guard let current = model else {
             model = measured; lastAccepted = time; resetCandidate()

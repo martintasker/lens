@@ -67,6 +67,10 @@ struct SpreadResult {
     var right: Quad?
     /// Maps for binarising (page mask, paper level, photo-likeness).
     var maps: AnalysisMaps?
+    /// Flattening meshes for each page and for the region as a single page.
+    var meshLeft: DewarpMesh?
+    var meshRight: DewarpMesh?
+    var meshSpread: DewarpMesh?
     /// How far the whole region, and each page, is turned from upright.
     var angleSpread: AngleEstimate?
     var angleLeft: AngleEstimate?
@@ -105,12 +109,14 @@ extension PageDetector {
         let confidence = max(0, min(1, (solidity - 0.6) / 0.35))
 
         var gutter: Gutter?, left: Quad?, right: Quad?
+        var leftOutline: [Point2]?, rightOutline: [Point2]?
         if let g = findGutter(luma: small.luma(), width: small.width, height: small.height, hull: hullPx, params: p) {
             let leftPoly = clip(hullPx, lineFrom: g.top, to: g.bottom, keepPositive: true)
             let rightPoly = clip(hullPx, lineFrom: g.top, to: g.bottom, keepPositive: false)
             let whole = polygonArea(hullPx)
             if whole > 0, polygonArea(leftPoly) / whole >= p.minPageFraction, polygonArea(rightPoly) / whole >= p.minPageFraction,
                let lq = maxAreaQuad(inConvex: convexHull(leftPoly)), let rq = maxAreaQuad(inConvex: convexHull(rightPoly)) {
+                leftOutline = leftPoly; rightOutline = rightPoly
                 gutter = Gutter(top: norm(g.top), bottom: norm(g.bottom), strength: Double(g.strength))
                 left = Quad(norm(lq.corners[0]), norm(lq.corners[1]), norm(lq.corners[2]), norm(lq.corners[3]))
                 right = Quad(norm(rq.corners[0]), norm(rq.corners[1]), norm(rq.corners[2]), norm(rq.corners[3]))
@@ -139,8 +145,30 @@ extension PageDetector {
         let angleSpread = PageAngle.best(ink: spreadInk, quad: quad, aspect: aspect)
         let angleLeft = left.map { PageAngle.best(ink: inside($0), quad: $0, aspect: aspect) }
         let angleRight = right.map { PageAngle.best(ink: inside($0), quad: $0, aspect: aspect) }
+        // Flattening meshes, in frame-height units. Where a page has enough text, the mesh follows its
+        // text lines; otherwise it follows the page outline (page rotation, when trusted, tells which
+        // corner is top-left).
+        func turn(_ e: AngleEstimate?) -> Double { (e?.confidence ?? 0) >= 0.3 ? max(-PageAngle.maxDegrees, min(PageAngle.maxDegrees, e!.degrees)) : 0 }
+        let toImage = Double(image.width) / Double(small.width)
+        // The gutter is a straight vertical edge of each page: it fixes how far the page's vertical
+        // direction is sheared from the normal to its text lines.
+        let gutterImage = gutter.map { (top: Point2($0.top.x * iw, $0.top.y * ih), bottom: Point2($0.bottom.x * iw, $0.bottom.y * ih)) }
+        func mesh(forOutline outline: [Point2], degrees: Double) -> DewarpMesh? {
+            let poly = outline.map { Point2($0.x * toImage, $0.y * toImage) }
+            let hullImage = convexHull(poly)
+            let pageInk = ink.filter { pointInConvex($0, hullImage) }
+            let field = OrientationField.fit(ink: pageInk, polygon: poly)
+            let shear = field.flatMap { f in gutterImage.map { f.shear(edgeTop: $0.top, edgeBottom: $0.bottom) } } ?? 0
+            let flow = field.flatMap { DewarpBuilder.mesh(field: $0, polygon: poly, unit: ih, shear: shear) }
+            if let m = flow { return m }
+            return DewarpBuilder.mesh(outline: poly, degrees: degrees, unit: ih)
+        }
+        var meshLeft = leftOutline.flatMap { mesh(forOutline: $0, degrees: turn(angleLeft)) }
+        var meshRight = rightOutline.flatMap { mesh(forOutline: $0, degrees: turn(angleRight)) }
+        if let l = meshLeft, let r = meshRight { (meshLeft, meshRight) = DewarpBuilder.equalised(l, r) }
+        let meshSpread = gutter == nil ? mesh(forOutline: hullPx, degrees: turn(angleSpread)) : nil
         return SpreadResult(hull: hull, spread: quad, areaFraction: Double(area) / total, gutter: gutter, left: left, right: right,
-                            maps: maps, angleSpread: angleSpread, angleLeft: angleLeft, angleRight: angleRight,
+                            maps: maps, meshLeft: meshLeft, meshRight: meshRight, meshSpread: meshSpread, angleSpread: angleSpread, angleLeft: angleLeft, angleRight: angleRight,
                             focusLeft: focusLeft, focusRight: focusRight,
                             confidence: confidence, aspect: Double(image.width) / Double(image.height))
     }

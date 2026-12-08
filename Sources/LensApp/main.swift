@@ -31,6 +31,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     var zoom = PageZoom(stop: AppDelegate.argument(after: "--zoom").flatMap(PageZoom.parse))
     /// The page `auto` last chose while the whole page was in view; held while scrolled.
     var lastAutoPage: PageTarget = .both
+    /// True while the page is being shown flattened (the view is then in flat-page space).
+    var flattened = false
     var overlayTimer: Timer?
     /// Set by `--input file`: a still image stands in for the camera.
     var stillFrame: CVPixelBuffer?
@@ -42,6 +44,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if CommandLine.arguments.contains("--overlay") { s.debugOverlay = true }
         if CommandLine.arguments.contains("--binarize") { s.binarize = true }
         if CommandLine.arguments.contains("--rectify") { s.rectify = true }
+        if CommandLine.arguments.contains("--dewarp") { s.dewarp = true }
+        if CommandLine.arguments.contains("--no-neutral") { s.rotate180 = false }
         return s
     }() {
         didSet {
@@ -131,9 +135,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let model = analyzer.model
         let page = effectivePage()
         let stops = zoomStopCount(model: model, page: page)
+        let plan = settings.dewarp ? Framing.warpPlan(for: model, target: page) : nil
         let region = Framing.region(for: model, target: page, rectify: settings.rectify, frameAspect: frameAspect(),
-                                    viewAspect: viewAspect(), zoomStop: zoom.stop(count: stops))
-        renderer.targetRegion = settings.rotate180 ? region : region.turned180()
+                                    viewAspect: viewAspect(), zoomStop: zoom.stop(count: stops), dewarp: plan != nil)
+        flattened = plan != nil
+        renderer.setWarp(plan)
+        if let plan = plan {
+            // The region lives in flat-page space; upside down (neutral off) is a half-turn of the view.
+            renderer.targetRegion = settings.rotate180 ? region : region.upsideDown()
+        } else {
+            renderer.targetRegion = settings.rotate180 ? region : region.turned180()
+        }
         // Binarize only the chosen page; the maps and gutter come from the analyzer.
         renderer.setMaps(model?.maps)
         if let g = model?.gutter, page == .left || page == .right {
@@ -153,14 +165,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// The view of a page at one scroll stop (reader's frame).
     func region(stop: Int?, page: PageTarget) -> ViewRegion {
         Framing.region(for: analyzer.model, target: page, rectify: settings.rectify, frameAspect: frameAspect(),
-                       viewAspect: viewAspect(), zoomStop: stop)
+                       viewAspect: viewAspect(), zoomStop: stop, dewarp: settings.dewarp)
     }
 
     /// Begins the wash-out of already-seen content after scrolling from one stop to another.
     /// `elapsed` back-dates it (used by the headless test run, which captures mid-hint).
     func startReadingHint(from: Int, to: Int, page: PageTarget, elapsed: Double = 0) {
         guard let hint = ReadingHint.forScroll(from: region(stop: from, page: page), to: region(stop: to, page: page)) else { return }
-        let shown = settings.rotate180 ? hint : hint.turned180(aspect: frameAspect())
+        // In flat-page space the hint needs no turning (the view's half-turn does it); in the camera
+        // frame an upside-down display carries the hint's positions to the opposite side.
+        let flat = settings.dewarp && Framing.warpPlan(for: analyzer.model, target: page) != nil
+        let shown = (settings.rotate180 || flat) ? hint : hint.turned180(aspect: frameAspect())
         renderer.readingHint = (shown, CACurrentMediaTime() - elapsed)
     }
 
@@ -172,7 +187,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func zoomStopCount(model: PageModel?, page: PageTarget) -> Int {
         Framing.zoomStopCount(for: model, target: page, rectify: settings.rectify,
-                              frameAspect: frameAspect(), viewAspect: viewAspect())
+                              frameAspect: frameAspect(), viewAspect: viewAspect(), dewarp: settings.dewarp)
     }
 
     /// The page actually shown: the user's choice, or for `auto` the sharper page. While the
@@ -185,6 +200,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     func showOverlay() {
+        overlay.hideShapes = flattened
         overlay.region = renderer.displayedRegion
         overlay.autoChoice = settings.pageTarget == .auto ? autoPage.choice : nil
         overlay.show(analyzer.model)

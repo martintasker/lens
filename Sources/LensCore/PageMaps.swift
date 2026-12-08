@@ -32,6 +32,9 @@ enum PageMapBuilder {
     /// ...and has texture: local standard deviation at least this fraction of the paper level.
     /// (Blank shadowed paper is mid-tone too, but smooth; photographs are not.)
     static let imageMinTexture: Float = 0.09
+    /// A pixel counts as ink when darker than this fraction of the local paper level. (Thin print is
+    /// blurred at analysis resolution, so its strokes are only moderately dark.)
+    static let inkFraction: Float = 0.85
 
     /// - Parameters:
     ///   - image: the frame at analysis resolution (reader's orientation)
@@ -117,7 +120,7 @@ enum PageMapBuilder {
                 let mx = min(onPaper.width - 1, x * onPaper.width / w), my = min(onPaper.height - 1, y * onPaper.height / h)
                 guard onPaper[mx, my] == 1 else { continue }
                 let paper = bilinear(level, gw, gh, x * ow / w, y * oh / h, ow, oh)
-                if paper > 60, luma[y * w + x] < 0.7 * paper { ink.append(Point2(Double(x), Double(y))) }
+                if paper > 60, luma[y * w + x] < inkFraction * paper { ink.append(Point2(Double(x), Double(y))) }
             } }
             if ink.count > 20000 { ink = stride(from: 0, to: ink.count, by: ink.count / 20000 + 1).map { ink[$0] } }
         }
