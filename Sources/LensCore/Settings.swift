@@ -5,6 +5,8 @@ struct Settings: Equatable {
     var invert = false
     /// Page black/white only, everything else grey.
     var binarize = false
+    /// Turn the view to follow the page's rotation (within 180 +/- 50 degrees).
+    var rectify = false
     /// Which page to show.
     var pageTarget = PageTarget.auto
     /// Debug overlay (page outline etc.).
@@ -19,6 +21,7 @@ struct Settings: Equatable {
         case .toggleRotate180: rotate180.toggle(); return "Rotate 180°: \(rotate180 ? "on" : "off")"
         case .toggleInvert:    invert.toggle();    return "Invert: \(invert ? "on" : "off")"
         case .toggleBinarize:  binarize.toggle();  return "Binarize: \(binarize ? "on" : "off")"
+        case .toggleRectify:   rectify.toggle();   return "Rectify: \(rectify ? "on" : "off")"
         case .pageLeft:        pageTarget = .left;  return "Page: Left"
         case .pageBoth:        pageTarget = .both;  return "Page: Both"
         case .pageRight:       pageTarget = .right; return "Page: Right"
@@ -32,7 +35,7 @@ struct Settings: Equatable {
     // MARK: Persistence (plain dictionary, so UserDefaults can hold it)
 
     var dictionary: [String: Any] {
-        ["rotate180": rotate180, "invert": invert, "binarize": binarize, "debugOverlay": debugOverlay, "pageTarget": pageTarget.rawValue]
+        ["rotate180": rotate180, "invert": invert, "binarize": binarize, "rectify": rectify, "debugOverlay": debugOverlay, "pageTarget": pageTarget.rawValue]
     }
 
     init() {}
@@ -42,6 +45,7 @@ struct Settings: Equatable {
         rotate180 = dictionary["rotate180"] as? Bool ?? rotate180
         invert = dictionary["invert"] as? Bool ?? invert
         binarize = dictionary["binarize"] as? Bool ?? binarize
+        rectify = dictionary["rectify"] as? Bool ?? rectify
         debugOverlay = dictionary["debugOverlay"] as? Bool ?? debugOverlay
         pageTarget = (dictionary["pageTarget"] as? String).flatMap(PageTarget.init(rawValue:)) ?? pageTarget
     }

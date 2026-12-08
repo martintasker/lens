@@ -67,6 +67,10 @@ struct SpreadResult {
     var right: Quad?
     /// Maps for binarising (page mask, paper level, photo-likeness).
     var maps: AnalysisMaps?
+    /// How far the whole region, and each page, is turned from upright.
+    var angleSpread: AngleEstimate?
+    var angleLeft: AngleEstimate?
+    var angleRight: AngleEstimate?
     /// Sharpness of each page (see `focusScore`), when the spread was split.
     var focusLeft: Double?
     var focusRight: Double?
@@ -119,9 +123,25 @@ extension PageDetector {
             focusRight = focusScore(luma: lumaFull, width: image.width, height: image.height, quad: r)
         }
         // Trim the mask a little: the shadowed underside of the page block is not paper to read.
-        let maps = PageMapBuilder.build(image: image, pageMask: region.filledHoles().eroded(1))
+        let (maps, ink) = PageMapBuilder.build(image: image, pageMask: region.filledHoles().eroded(1), inkMask: region)
+
+        // Page rotation: text lines where there are enough of them, else the page outline.
+        let iw = Double(image.width), ih = Double(image.height), aspect = iw / ih
+        // Only the interior of each page counts: the crease and the shadowed page edges are long
+        // dark bands that would swamp the text lines.
+        func inside(_ q: Quad) -> [Point2] {
+            let s = q.scaled(0.9)
+            let pq = Quad(Point2(s.corners[0].x * iw, s.corners[0].y * ih), Point2(s.corners[1].x * iw, s.corners[1].y * ih),
+                          Point2(s.corners[2].x * iw, s.corners[2].y * ih), Point2(s.corners[3].x * iw, s.corners[3].y * ih))
+            return ink.filter { pq.contains($0) }
+        }
+        let spreadInk = (left != nil && right != nil) ? inside(left!) + inside(right!) : inside(quad)
+        let angleSpread = PageAngle.best(ink: spreadInk, quad: quad, aspect: aspect)
+        let angleLeft = left.map { PageAngle.best(ink: inside($0), quad: $0, aspect: aspect) }
+        let angleRight = right.map { PageAngle.best(ink: inside($0), quad: $0, aspect: aspect) }
         return SpreadResult(hull: hull, spread: quad, areaFraction: Double(area) / total, gutter: gutter, left: left, right: right,
-                            maps: maps, focusLeft: focusLeft, focusRight: focusRight,
+                            maps: maps, angleSpread: angleSpread, angleLeft: angleLeft, angleRight: angleRight,
+                            focusLeft: focusLeft, focusRight: focusRight,
                             confidence: confidence, aspect: Double(image.width) / Double(image.height))
     }
 }

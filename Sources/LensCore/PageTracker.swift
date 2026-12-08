@@ -13,6 +13,10 @@ struct PageModel {
     var focusRight: Double?
     /// Maps for binarising, smoothed over time.
     var maps: AnalysisMaps?
+    /// Rotation of the whole region and of each page (smoothed).
+    var angleSpread: AngleEstimate?
+    var angleLeft: AngleEstimate?
+    var angleRight: AngleEstimate?
     var confidence: Double
     var aspect: Double
 
@@ -28,6 +32,13 @@ struct PageModel {
         return d
     }
 
+    /// Angles are noisy frame to frame, so they are averaged more heavily than the geometry.
+    private static func blend(_ a: AngleEstimate?, _ b: AngleEstimate?) -> AngleEstimate? {
+        guard let a = a, let b = b else { return b }
+        return AngleEstimate(degrees: a.degrees + (b.degrees - a.degrees) * 0.25,
+                             confidence: a.confidence + (b.confidence - a.confidence) * 0.25)
+    }
+
     func blended(toward m: PageModel, _ t: Double) -> PageModel {
         var r = m
         r.spread = spread.lerp(to: m.spread, t)
@@ -36,6 +47,9 @@ struct PageModel {
         }
         // Sharpness is noisy frame to frame; average it more heavily than the geometry.
         if let a = maps, let b = m.maps { r.maps = a.blended(toward: b, 0.5) }
+        r.angleSpread = Self.blend(angleSpread, m.angleSpread)
+        r.angleLeft = Self.blend(angleLeft, m.angleLeft)
+        r.angleRight = Self.blend(angleRight, m.angleRight)
         if let a = focusLeft, let b = m.focusLeft { r.focusLeft = a + (b - a) * 0.3 }
         if let a = focusRight, let b = m.focusRight { r.focusRight = a + (b - a) * 0.3 }
         return r
@@ -77,7 +91,7 @@ final class PageTracker {
             return expireIfStale(at: time)
         }
         let measured = PageModel(spread: r.spread, hull: r.hull, gutter: r.gutter, left: r.left, right: r.right,
-                                 focusLeft: r.focusLeft, focusRight: r.focusRight, maps: r.maps, confidence: r.confidence, aspect: r.aspect)
+                                 focusLeft: r.focusLeft, focusRight: r.focusRight, maps: r.maps, angleSpread: r.angleSpread, angleLeft: r.angleLeft, angleRight: r.angleRight, confidence: r.confidence, aspect: r.aspect)
 
         guard let current = model else {
             model = measured; lastAccepted = time; resetCandidate()

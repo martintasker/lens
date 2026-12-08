@@ -65,9 +65,9 @@ check(abs(polygonArea(rightHalf) - 0.5) < 1e-9, "clip halves the square")
 // Layout
 let fit = fitRect(contentAspect: 2, viewWidth: 100, viewHeight: 100)
 check(fit.width == 100 && fit.height == 50 && fit.y == 25, "fitRect letterbox")
-let vp = viewPoint(forReaderPoint: Point2(0, 0), contentAspect: 1, viewWidth: 100, viewHeight: 100, rotated180: true)
+let vp = viewPoint(forReaderPoint: Point2(0, 0), region: .full(aspect: 1), viewWidth: 100, viewHeight: 100, rotated180: true)
 check(vp.x == 0 && vp.y == 100, "reader top-left maps to view top-left when rotated")
-let vp2 = viewPoint(forReaderPoint: Point2(0, 0), contentAspect: 1, viewWidth: 100, viewHeight: 100, rotated180: false)
+let vp2 = viewPoint(forReaderPoint: Point2(0, 0), region: .full(aspect: 1), viewWidth: 100, viewHeight: 100, rotated180: false)
 check(vp2.x == 100 && vp2.y == 0, "reader top-left maps to view bottom-right when not rotated")
 
 // Framing
@@ -80,21 +80,54 @@ func model(left: Quad?, right: Quad?) -> PageModel {
 let lq = Quad(Point2(0.2, 0.1), Point2(0.5, 0.1), Point2(0.5, 0.9), Point2(0.2, 0.9))
 let rq = Quad(Point2(0.5, 0.1), Point2(0.8, 0.1), Point2(0.8, 0.9), Point2(0.5, 0.9))
 let two = model(left: lq, right: rq)
-check(Framing.region(for: nil, target: .left) == .full, "no page shows the whole frame")
-let fl = Framing.region(for: two, target: .left), fr = Framing.region(for: two, target: .right)
+check(Framing.region(for: nil, target: .left) == .full(aspect: 16.0 / 9), "no page shows the whole frame")
+let fl = Framing.region(for: two, target: .left).normalisedBounds, fr = Framing.region(for: two, target: .right).normalisedBounds
 check(fl.maxX < 0.55 && fl.minX < 0.2 && fr.minX > 0.45 && fr.maxX > 0.8, "left and right frame their own pages")
 let fb = Framing.region(for: two, target: .both)
-check(fb.minX < 0.2 && fb.maxX > 0.8, "both frames the whole spread")
-check(Framing.region(for: two, target: .auto) == fb, "auto shows both until the focus map exists")
+check(fb.normalisedBounds.minX < 0.2 && fb.normalisedBounds.maxX > 0.8, "both frames the whole spread")
+check(Framing.region(for: two, target: .auto) == fb, "auto (unresolved) frames both")
 let single = model(left: nil, right: nil)
 check(Framing.region(for: single, target: .left) == Framing.region(for: single, target: .right), "single page: left = right")
 let tiny = Quad(Point2(0.5, 0.5), Point2(0.52, 0.5), Point2(0.52, 0.52), Point2(0.5, 0.52))
 let tinyRegion = Framing.region(for: model(left: tiny, right: tiny), target: .left)
-check(tinyRegion.width >= 0.25 - 1e-9 && tinyRegion.height >= 0.25 - 1e-9, "never zooms in absurdly far")
+check(tinyRegion.w >= 0.25 - 1e-9 && tinyRegion.h >= 0.25 - 1e-9, "never zooms in absurdly far")
 let edge = Quad(Point2(-0.2, -0.1), Point2(0.5, -0.1), Point2(0.5, 1.2), Point2(-0.2, 1.2))
-let edgeRegion = Framing.region(for: model(left: edge, right: rq), target: .left)
-check(edgeRegion.minX == 0 && edgeRegion.minY == 0 && edgeRegion.maxY == 1, "cut-off page is clamped to the frame")
-check(Region(minX: 0.1, minY: 0.2, maxX: 0.4, maxY: 0.6).turned180() == Region(minX: 0.6, minY: 0.4, maxX: 0.9, maxY: 0.8), "turned180")
+let eb = Framing.region(for: model(left: edge, right: rq), target: .left).normalisedBounds
+check(eb.minX >= -1e-9 && eb.minY >= -1e-9 && eb.maxY <= 1 + 1e-9, "unturned cut-off page is clamped to the frame")
+let fullR = ViewRegion.full(aspect: 2)
+check(fullR.turned180().cx == 1 && fullR.turned180().cy == 0.5, "turned180 of the full frame is the full frame")
+let offR = ViewRegion(cx: 0.5, cy: 0.3, w: 0.4, h: 0.4, angle: 0.2, aspect: 2)
+check(offR.turned180().turned180().difference(to: offR).geometry < 1e-12, "turned180 twice is the identity")
+check(abs(offR.relative(Point2(0.5, 0.3)).x - 0.5) < 1e-12 && abs(offR.relative(Point2(0.5, 0.3)).y - 0.5) < 1e-12, "region centre is (0.5, 0.5)")
+check(abs(offR.relative(offR.corners[0]).x) < 1e-12 && abs(offR.relative(offR.corners[0]).y) < 1e-12, "region corner is (0, 0)")
+check(abs(offR.relative(offR.corners[2]).x - 1) < 1e-12 && abs(offR.relative(offR.corners[2]).y - 1) < 1e-12, "opposite corner is (1, 1)")
+
+// Rectify: a page turned 10 degrees is framed by a view turned the same way
+var turnedModel = model(left: lq, right: rq)
+turnedModel.angleLeft = AngleEstimate(degrees: 10, confidence: 0.9)
+turnedModel.angleRight = AngleEstimate(degrees: -4, confidence: 0.9)
+turnedModel.angleSpread = AngleEstimate(degrees: 2, confidence: 0.9)
+check(Framing.region(for: turnedModel, target: .left, rectify: false).angle == 0, "rectify off: no turn")
+check(abs(Framing.region(for: turnedModel, target: .left, rectify: true).angle - 10 * .pi / 180) < 1e-12, "rectify on: left page's angle")
+check(abs(Framing.region(for: turnedModel, target: .right, rectify: true).angle + 4 * .pi / 180) < 1e-12, "rectify on: right page's angle")
+check(abs(Framing.region(for: turnedModel, target: .both, rectify: true).angle - 2 * .pi / 180) < 1e-12, "rectify on: spread angle for both")
+turnedModel.angleLeft = AngleEstimate(degrees: 10, confidence: 0.1)
+check(Framing.region(for: turnedModel, target: .left, rectify: true).angle == 0, "rectify ignores an untrusted estimate")
+turnedModel.angleLeft = AngleEstimate(degrees: 80, confidence: 0.9)
+check(abs(Framing.region(for: turnedModel, target: .left, rectify: true).angle - 50 * .pi / 180) < 1e-12, "rectify is limited to 50 degrees (130-230 in all)")
+// A rotated page is enclosed by the rotated view (all four page corners fall inside it)
+let tilted = turned(15)
+var tiltedModel = PageModel(spread: tilted, hull: tilted.corners, gutter: nil, left: nil, right: nil, focusLeft: nil, focusRight: nil, confidence: 1, aspect: 16.0 / 9)
+tiltedModel.angleSpread = AngleEstimate(degrees: 15, confidence: 1)
+let tiltedRegion = Framing.region(for: tiltedModel, target: .both, rectify: true)
+var allInside = true
+for c in tilted.corners {
+    let r = tiltedRegion.relative(Point2(c.x * 16.0 / 9, c.y))
+    if r.x < -1e-9 || r.x > 1 + 1e-9 || r.y < -1e-9 || r.y > 1 + 1e-9 { allInside = false }
+}
+check(allInside, "rotated view encloses the rotated page")
+let unturnedRegion = Framing.region(for: tiltedModel, target: .both, rectify: false)
+check(tiltedRegion.w * tiltedRegion.h < unturnedRegion.w * unturnedRegion.h * 0.85, "turning the view fits a tilted page more tightly")
 
 // Focus score: sharp text beats blurred text, and brightness does not matter
 func textPatch(blurRadius: Int, brightness: Float) -> [Float] {
@@ -108,6 +141,56 @@ let blurScore = PageDetector.focusScore(luma: textPatch(blurRadius: 2, brightnes
 let dimScore = PageDetector.focusScore(luma: textPatch(blurRadius: 0, brightness: 0.5), width: 200, height: 100, quad: whole)
 check(sharpScore > blurScore * 1.5, "sharp text scores clearly above blurred text")
 check(abs(sharpScore - dimScore) < 0.05 * sharpScore, "focus score ignores overall brightness")
+
+// Text angle: synthetic lines of ink at known angles
+func textLines(degrees: Double, lines: Int = 24, pitch: Double = 9) -> [Point2] {
+    let a = degrees * .pi / 180
+    var pts: [Point2] = []
+    var seed: UInt32 = 12345
+    func rand() -> Double { seed = seed &* 1664525 &+ 1013904223; return Double(seed >> 8) / Double(1 << 24) }
+    for l in 0..<lines {
+        let across = Double(l) * pitch - Double(lines) * pitch / 2
+        var along = -120.0 + rand() * 10          // ragged left edge
+        while along < 120 {
+            let word = 12 + rand() * 40            // words and spaces of varied length
+            var t = along
+            while t < along + word {
+                let p = Point2(320 + t * cos(a) - across * sin(a), 180 + t * sin(a) + across * cos(a))
+                pts.append(p); pts.append(Point2(p.x - sin(a) * 1.3, p.y + cos(a) * 1.3))   // stroke thickness
+                t += 0.7
+            }
+            along += word + 3 + rand() * 5
+        }
+    }
+    return pts
+}
+for truth in [0.0, 3.0, -7.5, 12.0, -25.0, 40.0] {
+    let est = PageAngle.textAngle(ink: textLines(degrees: truth))
+    check(est != nil && abs(est!.degrees - truth) < 0.8, "text angle \(truth): got \(est?.degrees ?? .nan)")
+    check((est?.confidence ?? 0) > 0.5, "text angle \(truth) is confident")
+}
+check(PageAngle.textAngle(ink: Array(textLines(degrees: 0).prefix(100))) == nil, "too little ink gives no estimate")
+// Dots scattered with no line structure: low confidence
+var rng: UInt32 = 99
+var noise: [Point2] = []
+for _ in 0..<3000 { rng = rng &* 1664525 &+ 1013904223; let x = Double(rng >> 16 & 0x3ff) / 1024 * 300 + 170; rng = rng &* 1664525 &+ 1013904223; noise.append(Point2(x, Double(rng >> 16 & 0x3ff) / 1024 * 200 + 80)) }
+check((PageAngle.textAngle(ink: noise)?.confidence ?? 0) < 0.35, "structureless ink is not trusted")
+
+// Edge angle: a page outline turned by 10 degrees (clockwise, y down) in a 16:9 frame
+func turned(_ deg: Double) -> Quad {
+    let a = deg * .pi / 180, aspect = 16.0 / 9
+    func rot(_ x: Double, _ y: Double) -> Point2 { Point2((0.5 + (x * cos(a) - y * sin(a))) / aspect, 0.5 + x * sin(a) + y * cos(a)) }
+    return Quad(rot(-0.3, -0.4), rot(0.3, -0.4), rot(0.3, 0.4), rot(-0.3, 0.4))
+}
+for truth in [0.0, 10.0, -20.0] {
+    let e = PageAngle.edgeAngle(turned(truth), aspect: 16.0 / 9)
+    check(abs(e.degrees - truth) < 0.5 && e.confidence > 0.9, "edge angle \(truth): got \(e.degrees)")
+}
+let ink10 = textLines(degrees: 10)
+check(abs(PageAngle.best(ink: ink10, quad: turned(8), aspect: 16.0 / 9).degrees - 10) < 0.8, "text angle wins when the outline roughly agrees")
+check(abs(PageAngle.best(ink: ink10, quad: turned(40), aspect: 16.0 / 9).degrees - 40) < 0.5, "outline wins when the text estimate contradicts it")
+check(abs(PageAngle.best(ink: Array(ink10.prefix(50)), quad: turned(-6), aspect: 16.0 / 9).degrees + 6) < 0.5, "outline is used when there is too little text")
+check(abs(turned(0).scaled(0.5).area - turned(0).area * 0.25) < 1e-9, "quad scaling")
 
 // Hole filling and analysis maps
 var ring = BinaryMask(width: 9, height: 9)
@@ -175,24 +258,39 @@ check(blank.resolve(focusModel(0.01, 0.03), at: 10) == .left, "blank pages keep 
 
 // Region animation
 let anim = RegionAnimator()
-let dest = Region(minX: 0.2, minY: 0.2, maxX: 0.6, maxY: 0.6)
+let dest = ViewRegion(cx: 0.6, cy: 0.4, w: 0.8, h: 0.8, angle: 0.1, aspect: 16.0 / 9)
 anim.setTarget(dest)
-var prev = anim.current.maxDifference(to: dest), monotone = true
-for _ in 0..<120 { anim.step(1.0 / 60); let d = anim.current.maxDifference(to: dest); if d > prev + 1e-12 { monotone = false }; prev = d }
+func gap(_ a: ViewRegion, _ b: ViewRegion) -> Double { let d = a.difference(to: b); return d.geometry + d.angle }
+var prev = gap(anim.current, dest), monotone = true
+for _ in 0..<120 { anim.step(1.0 / 60); let d = gap(anim.current, dest); if d > prev + 1e-12 { monotone = false }; prev = d }
 check(monotone && prev < 0.002, "region approaches its target smoothly and settles within ~2 s")
 let anim2 = RegionAnimator()
 for _ in 0..<5 { anim2.step(1.0 / 60) }
-anim2.setTarget(Region(minX: 0.005, minY: 0, maxX: 1, maxY: 1))
-check(anim2.target == .full, "tiny target changes are ignored (deadband)")
+var nudged = ViewRegion.full(aspect: 16.0 / 9); nudged.cx += 0.005
+anim2.setTarget(nudged)
+check(anim2.target == .full(aspect: 16.0 / 9), "tiny target changes are ignored (deadband)")
+var wobble = ViewRegion.full(aspect: 16.0 / 9); wobble.angle = 0.004
+anim2.setTarget(wobble)
+check(anim2.target.angle == 0, "a quarter-degree wobble is ignored")
+wobble.angle = 0.03
+anim2.setTarget(wobble)
+check(anim2.target.angle == 0.03, "a larger turn is followed")
 let anim3 = RegionAnimator(); anim3.setTarget(dest); anim3.step(0.2)
-check(anim3.current.maxDifference(to: dest) < Region.full.maxDifference(to: dest) * 0.1, "about 200 ms covers most of the move")
+check(gap(anim3.current, dest) < gap(.full(aspect: 16.0 / 9), dest) * 0.1, "about 200 ms covers most of the move")
 
-// Overlay mapping with a zoomed region
-let reg = Region(minX: 0.25, minY: 0, maxX: 0.75, maxY: 1)
-let mid = viewPoint(forReaderPoint: Point2(0.5, 0.5), region: reg, contentAspect: 2, viewWidth: 100, viewHeight: 100, rotated180: true)
+// Overlay mapping with a zoomed and turned region
+let reg = ViewRegion(cx: 0.9, cy: 0.5, w: 0.5 * 2, h: 1, angle: 0, aspect: 2)
+let mid = viewPoint(forReaderPoint: Point2(0.45, 0.5), region: reg, viewWidth: 100, viewHeight: 100, rotated180: true)
 check(abs(mid.x - 50) < 1e-9 && abs(mid.y - 50) < 1e-9, "region centre maps to view centre")
-let edgeP = viewPoint(forReaderPoint: Point2(0.25, 0), region: reg, contentAspect: 2, viewWidth: 100, viewHeight: 100, rotated180: true)
+let edgeP = viewPoint(forReaderPoint: Point2(0.2, 0), region: reg, viewWidth: 100, viewHeight: 100, rotated180: true)
 check(abs(edgeP.x - 0) < 1e-9 && abs(edgeP.y - 100) < 1e-9, "region corner maps to view corner")
+let flippedMid = viewPoint(forReaderPoint: Point2(0.45, 0.5), region: reg.turned180(), viewWidth: 100, viewHeight: 100, rotated180: false)
+check(abs(flippedMid.x - 50) < 1e-9 && abs(flippedMid.y - 50) < 1e-9, "without the neutral turn the same point maps to the same place")
+let spun = ViewRegion(cx: 1, cy: 0.5, w: 1, h: 1, angle: .pi / 2, aspect: 2)
+let spunP = viewPoint(forReaderPoint: Point2(0.5 + 0.25, 0.5), region: spun, viewWidth: 100, viewHeight: 100, rotated180: true)
+// Text running downward (a quarter turn clockwise) is brought upright by turning the picture
+// anticlockwise, which carries a point to the right of centre up to the top.
+check(abs(spunP.x - 50) < 1e-9 && abs(spunP.y - 100) < 1e-9, "a quarter-turned region maps points around its centre (\(spunP))")
 
 // Page detection on a synthetic scene: tan desk, cream page with dark text lines
 func scene(page: (Int, Int, Int, Int)) -> RGBAImage {
@@ -247,7 +345,7 @@ check(PageDetector.detectSpread(scene(page: (60, 20, 260, 160)))?.gutter == nil,
 // Tracker
 func result(_ shift: Double, conf: Double = 1) -> SpreadResult {
     let q = Quad(Point2(0.2 + shift, 0.1), Point2(0.8 + shift, 0.1), Point2(0.8 + shift, 0.9), Point2(0.2 + shift, 0.9))
-    return SpreadResult(hull: q.corners, spread: q, areaFraction: 0.5, gutter: nil, left: nil, right: nil, maps: nil, focusLeft: nil, focusRight: nil, confidence: conf, aspect: 16.0 / 9)
+    return SpreadResult(hull: q.corners, spread: q, areaFraction: 0.5, gutter: nil, left: nil, right: nil, maps: nil, angleSpread: nil, angleLeft: nil, angleRight: nil, focusLeft: nil, focusRight: nil, confidence: conf, aspect: 16.0 / 9)
 }
 let tracker = PageTracker()
 check(tracker.update(nil, at: 0) == nil, "no model before any detection")

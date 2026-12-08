@@ -30,12 +30,12 @@ final class Renderer: NSObject, MTKViewDelegate {
 
     /// Where the view should be heading, in display coordinates (see `Region`). The shown
     /// region eases toward it each frame.
-    var targetRegion: Region {
+    var targetRegion: ViewRegion {
         get { animator.target }
         set { animator.setTarget(newValue) }
     }
     /// The region being drawn right now.
-    var displayedRegion: Region { animator.current }
+    var displayedRegion: ViewRegion { animator.current }
     private let animator = RegionAnimator()
     private var lastDraw: CFTimeInterval = CACurrentMediaTime()
 
@@ -51,6 +51,9 @@ final class Renderer: NSObject, MTKViewDelegate {
         var side: Float
         var gutterA: SIMD2<Float>
         var gutterB: SIMD2<Float>
+        var rot: SIMD2<Float>
+        var frameAspect: Float
+        var pad: Float = 0
     }
 
     private let device: MTLDevice
@@ -118,18 +121,20 @@ final class Renderer: NSObject, MTKViewDelegate {
         guard let buffer = frameProvider?(), let tex = texture(from: buffer) else { return }
         let r = animator.current
         // Aspect of the shown region in source pixels.
-        let imageAspect = Float(tex.width) / Float(tex.height) * Float(r.width / r.height)
+        let imageAspect = Float(r.regionAspect)
         let viewAspect = Float(size.width / size.height)
         // Fit the region inside the view, preserving aspect ratio.
         let scale = imageAspect > viewAspect
             ? SIMD2<Float>(1, viewAspect / imageAspect)
             : SIMD2<Float>(imageAspect / viewAspect, 1)
         var uniforms = Uniforms(scale: scale, rotate180: rotate180 ? 1 : 0, invert: invert ? 1 : 0,
-                                region: SIMD4<Float>(Float(r.minX), Float(r.minY), Float(r.maxX), Float(r.maxY)),
+                                region: SIMD4<Float>(Float(r.cx), Float(r.cy), Float(r.w), Float(r.h)),
                                 binarize: binarize ? 1 : 0, threshold: binarizeThreshold, hasMaps: hasMaps ? 1 : 0,
                                 side: pageSide.map { $0.left ? 1 : 2 } ?? 0,
                                 gutterA: pageSide.map { SIMD2<Float>(Float($0.gutterTop.x), Float($0.gutterTop.y)) } ?? .zero,
-                                gutterB: pageSide.map { SIMD2<Float>(Float($0.gutterBottom.x), Float($0.gutterBottom.y)) } ?? .zero)
+                                gutterB: pageSide.map { SIMD2<Float>(Float($0.gutterBottom.x), Float($0.gutterBottom.y)) } ?? .zero,
+                                rot: SIMD2<Float>(Float(cos(r.angle)), Float(sin(r.angle))),
+                                frameAspect: Float(tex.width) / Float(tex.height))
         enc.setRenderPipelineState(pipeline)
         enc.setVertexBytes(&uniforms, length: MemoryLayout<Uniforms>.size, index: 0)
         enc.setFragmentBytes(&uniforms, length: MemoryLayout<Uniforms>.size, index: 0)

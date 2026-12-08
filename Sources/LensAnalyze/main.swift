@@ -69,6 +69,10 @@ for path in args.dropFirst(2) {
             print("\(name): focus L \(String(format: "%.2f", r.focusLeft ?? -1)) R \(String(format: "%.2f", r.focusRight ?? -1))")
             print("\(name): gutter strength \(String(format: "%.3f", g.strength))")
         } else { print("\(name): no gutter") }
+        func fmt(_ a: AngleEstimate?) -> String { a.map { String(format: "%+.1f (c %.2f)", $0.degrees, $0.confidence) } ?? "-" }
+        let e = PageAngle.edgeAngle(r.spread, aspect: r.aspect)
+        print("\(name): edge angle \(String(format: "%+.1f (c %.2f)", e.degrees, e.confidence))")
+        print("\(name): angle spread \(fmt(r.angleSpread))  left \(fmt(r.angleLeft))  right \(fmt(r.angleRight))")
         if let m = r.maps {
             var onPage = 0, photo = 0
             for i in 0..<AnalysisMaps.width * AnalysisMaps.height where m.rgba[i * 4] > 128 {

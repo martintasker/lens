@@ -8,19 +8,23 @@ enum Shaders {
         float2 scale;     // aspect-fit scale of the quad
         float rotate180;  // 1 = turn the image round by 180 degrees
         float invert;     // 1 = invert colours
-        float4 region;    // part of the displayed image to show: minX, minY, maxX, maxY (0...1, y down)
+        float4 region;    // part of the displayed frame shown: centre x, centre y, width, height (frame-height units)
         float binarize;   // 1 = page black/white, rest grey (needs maps)
         float threshold;  // binarize: flattened brightness below this is ink
         float hasMaps;    // 1 = the maps texture is valid
         float side;       // 0 = whole page region, 1 = only the left page, 2 = only the right page
         float2 gutterA;   // gutter line (reader's frame): top end
         float2 gutterB;   // and bottom end
+        float2 rot;       // region turn: (cos, sin) of its angle, clockwise on screen
+        float frameAspect;// frame width / height
+        float pad;
     };
 
     struct VertexOut {
         float4 position [[position]];
         float2 uv;       // texture coordinate in the camera image
         float2 reader;   // position in the reader's frame (0...1, y down), for the maps
+        float2 disp;     // position in the displayed frame (0...1); outside means off the picture
     };
 
     vertex VertexOut vertexMain(uint vid [[vertex_id]], constant Uniforms &u [[buffer(0)]]) {
@@ -28,9 +32,12 @@ enum Shaders {
         float2 c = corners[vid];
         VertexOut out;
         out.position = float4(c * u.scale, 0, 1);
-        // Position within the shown region, then within the displayed image.
+        // Position within the shown region (its own axes), then in the displayed frame.
         float2 t = float2((c.x + 1) * 0.5, (1 - c.y) * 0.5);
-        float2 uv = u.region.xy + t * (u.region.zw - u.region.xy);
+        float2 local = (t - 0.5) * u.region.zw;
+        float2 p = u.region.xy + float2(u.rot.x * local.x - u.rot.y * local.y, u.rot.y * local.x + u.rot.x * local.y);
+        float2 uv = float2(p.x / u.frameAspect, p.y);
+        out.disp = uv;
         out.uv = u.rotate180 > 0.5 ? 1.0 - uv : uv;
         out.reader = u.rotate180 > 0.5 ? uv : 1.0 - uv;
         return out;
@@ -39,6 +46,10 @@ enum Shaders {
     fragment float4 fragmentMain(VertexOut in [[stage_in]], constant Uniforms &u [[buffer(0)]],
                                  texture2d<float> tex [[texture(0)]], texture2d<float> maps [[texture(1)]]) {
         constexpr sampler s(filter::linear, address::clamp_to_edge);
+        // A turned view can reach past the camera frame: show background there.
+        if (in.disp.x < 0.0 || in.disp.x > 1.0 || in.disp.y < 0.0 || in.disp.y > 1.0) {
+            return float4(0.08, 0.08, 0.08, 1.0);
+        }
         float3 c = tex.sample(s, in.uv).rgb;
 
         if (u.binarize > 0.5 && u.hasMaps > 0.5) {

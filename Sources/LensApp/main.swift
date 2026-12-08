@@ -31,11 +31,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// Set by `--input file`: a still image stands in for the camera.
     var stillFrame: CVPixelBuffer?
     var settings: Settings = {
-        var s = Settings(dictionary: UserDefaults.standard.dictionary(forKey: "settings") ?? [:])
+        // Test runs (--screenshot) start from the defaults, not from the user's saved settings.
+        var s = Settings(dictionary: AppDelegate.headless ? [:] : UserDefaults.standard.dictionary(forKey: "settings") ?? [:])
         // `--page left|right|both|auto` overrides the saved choice for this run (testing aid).
         if let name = AppDelegate.argument(after: "--page"), let t = PageTarget(rawValue: name) { s.pageTarget = t }
         if CommandLine.arguments.contains("--overlay") { s.debugOverlay = true }
         if CommandLine.arguments.contains("--binarize") { s.binarize = true }
+        if CommandLine.arguments.contains("--rectify") { s.rectify = true }
         return s
     }() {
         didSet {
@@ -56,7 +58,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         self.renderer = renderer
         if let path = Self.inputPath {
-            guard let still = StillImage.load(path: path) else { fatalError("Cannot load image \(path)") }
+            guard let still = StillImage.load(path: path, spin: Self.argument(after: "--spin").flatMap(Double.init) ?? 0) else { fatalError("Cannot load image \(path)") }
             stillFrame = still
         }
         let source: () -> CVPixelBuffer? = { [camera, stillFrame] in stillFrame ?? camera.latestFrame() }
@@ -124,7 +126,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     func updateFraming() {
         let model = analyzer.model
         let page = effectivePage()
-        let region = Framing.region(for: model, target: page)
+        let region = Framing.region(for: model, target: page, rectify: settings.rectify, frameAspect: frameAspect())
         renderer.targetRegion = settings.rotate180 ? region : region.turned180()
         // Binarize only the chosen page; the maps and gutter come from the analyzer.
         renderer.setMaps(model?.maps)
@@ -134,6 +136,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             renderer.pageSide = nil
         }
         if let t = Self.argument(after: "--threshold").flatMap(Float.init) { renderer.binarizeThreshold = t }
+    }
+
+    /// Width / height of the camera frame (16:9 until one has arrived).
+    func frameAspect() -> Double {
+        guard let f = stillFrame ?? camera.latestFrame() else { return 16.0 / 9 }
+        return Double(CVPixelBufferGetWidth(f)) / Double(CVPixelBufferGetHeight(f))
     }
 
     /// The page actually shown: the user's choice, or for `auto` the sharper page.

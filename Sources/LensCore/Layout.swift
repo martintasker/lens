@@ -17,18 +17,15 @@ func fitRect(contentAspect: Double, viewWidth: Double, viewHeight: Double)
 
 /// Maps a point in the reader's frame (normalised, y down) to view coordinates (y up).
 ///
-/// `region` is the part of the *displayed* image shown in the view, in display
-/// coordinates, and `contentAspect` is the whole frame's width / height. When
-/// `rotated180` is true the screen shows the reader's orientation directly;
-/// otherwise it shows the raw camera image, which is the reader's frame turned
-/// through 180 degrees.
-func viewPoint(forReaderPoint p: Point2, region: Region = .full, contentAspect: Double,
-               viewWidth: Double, viewHeight: Double, rotated180: Bool) -> (x: Double, y: Double) {
-    let dx = rotated180 ? p.x : 1 - p.x
-    let dy = rotated180 ? p.y : 1 - p.y
-    let regionAspect = contentAspect * region.width / region.height
-    let r = fitRect(contentAspect: regionAspect, viewWidth: viewWidth, viewHeight: viewHeight)
-    let u = (dx - region.minX) / region.width
-    let v = (dy - region.minY) / region.height
-    return (r.x + u * r.width, r.y + r.height - v * r.height)
+/// `region` is the part of the *displayed* frame shown in the view (display orientation, see
+/// `ViewRegion`). When `rotated180` is true the screen shows the reader's orientation directly;
+/// otherwise it shows the raw camera image, which is the reader's frame turned through 180 degrees.
+func viewPoint(forReaderPoint p: Point2, region: ViewRegion, viewWidth: Double, viewHeight: Double,
+               rotated180: Bool) -> (x: Double, y: Double) {
+    // Reader point in height units, then into display orientation.
+    var d = Point2(p.x * region.aspect, p.y)
+    if !rotated180 { d = Point2(region.aspect - d.x, 1 - d.y) }
+    let rel = region.relative(d)
+    let r = fitRect(contentAspect: region.regionAspect, viewWidth: viewWidth, viewHeight: viewHeight)
+    return (r.x + rel.x * r.width, r.y + r.height - rel.y * r.height)
 }

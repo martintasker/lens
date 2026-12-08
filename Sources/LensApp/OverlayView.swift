@@ -12,7 +12,7 @@ final class OverlayView: NSView {
 
     var rotated180 = true
     /// The part of the displayed image currently shown (display coordinates).
-    var region = Region.full
+    var region = ViewRegion.full(aspect: 16.0 / 9)
     /// For auto mode: the page currently chosen.
     var autoChoice: PageTarget?
     private let clipLayer = CAShapeLayer()
@@ -52,7 +52,7 @@ final class OverlayView: NSView {
         func path(_ pts: [Point2]) -> CGPath {
             let p = CGMutablePath()
             for (i, pt) in pts.enumerated() {
-                let v = viewPoint(forReaderPoint: pt, region: region, contentAspect: model.aspect, viewWidth: Double(bounds.width),
+                let v = viewPoint(forReaderPoint: pt, region: region, viewWidth: Double(bounds.width),
                                   viewHeight: Double(bounds.height), rotated180: rotated180)
                 let cg = CGPoint(x: v.x, y: v.y)
                 i == 0 ? p.move(to: cg) : p.addLine(to: cg)
@@ -62,7 +62,7 @@ final class OverlayView: NSView {
         }
         CATransaction.begin(); CATransaction.setDisableActions(true)
         // Draw only over the picture, not the bars around it.
-        let fit = fitRect(contentAspect: model.aspect * region.width / region.height,
+        let fit = fitRect(contentAspect: region.regionAspect,
                           viewWidth: Double(bounds.width), viewHeight: Double(bounds.height))
         shapes.frame = bounds
         clipLayer.frame = bounds
@@ -77,8 +77,12 @@ final class OverlayView: NSView {
             text += String(format: " focus L %.2f R %.2f ", l, r)
             if let c = autoChoice { text += " auto: \(c.rawValue) " }
         }
+        if let a = model.angleSpread {
+            func f(_ e: AngleEstimate?) -> String { e.map { String(format: "%+.1f", $0.degrees) } ?? "-" }
+            text += " angle " + f(a) + " (L " + f(model.angleLeft) + " R " + f(model.angleRight) + ") "
+        }
         label.string = text
-        label.frame = CGRect(x: 12, y: bounds.height - 30, width: 420, height: 20)
+        label.frame = CGRect(x: 12, y: bounds.height - 30, width: 640, height: 20)
         CATransaction.commit()
     }
 }

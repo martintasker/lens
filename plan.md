@@ -1,6 +1,6 @@
 # Lens: Initial Implementation Plan
 
-Status: commits 1-6 are done (skeleton, camera, rotate/invert/keys, raw snapshot on `x`, app icon, maximized window, page analysis, spread geometry, page selection and framing). Commits 7 (focus and Auto) and 8 (binarize) are done too; from commit 9 on is still a plan.
+Status: commits 1-6 are done (skeleton, camera, rotate/invert/keys, raw snapshot on `x`, app icon, maximized window, page analysis, spread geometry, page selection and framing). Commits 7 (focus and Auto), 8 (binarize) and 10 (rectify) are done too; 9 (page-turn robustness) and 11-13 are still plans.
 
 Deviations from the plan so far (details in the commit messages):
 - **Detector:** Vision's document segmentation is not used. On open spreads it returned skewed or degenerate quads, so the primary detector is a saturation-based paper mask (cream page vs tan desk and skin) -> largest component -> convex hull -> max-area quad. All in pure Swift, unit-checked.
@@ -166,7 +166,9 @@ Each commit builds, runs, and is independently reviewable. Tests are added where
 - **Done when:** replaying recorded turns, the display neither flickers nor jumps wildly, and it re-locks to the new spread within about half a second of the page settling.
 - Requires turn sample frames (or a short clip) to tune; see Questions.
 
-### 10. Rectify
+### 10. Rectify [done, built before 9]
+- Built as: per-page rotation from text lines (projection profile of ink points inside the page quad shrunk 10%, soft 1.5-px bins, search +/-50 degrees) with the page outline as a sanity check (text must agree within 12 degrees, else the outline wins; estimates at the search limit are rejected). Smoothed over time; the view region is now a rotated rectangle (`ViewRegion`, height units) eased by `RegionAnimator` with a half-degree deadband. Key 4 toggles. Measured: within ~0.5 degrees up to +/-10; under-reads by 3-5 degrees at 15-20 on spun test frames (partly cropped). Curl and perspective are untouched (dewarp).
+- Original plan text:
 - Dominant text-line angle from the selected page (Vision `VNDetectTextRectanglesRequest`, or a projection-profile search on the flattened image), and page-edge angle from the page quad; text angle when enough text is detected, otherwise edge angle.
 - Final rotation = 180° neutral + correction, clamped to 130-230° total, low-pass filtered with hysteresis.
 - Key `4`.

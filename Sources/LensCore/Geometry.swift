@@ -50,6 +50,13 @@ struct Quad: Equatable {
              corners[2].lerp(to: other.corners[2], t), corners[3].lerp(to: other.corners[3], t))
     }
 
+    /// The quad scaled about its centre (factor < 1 shrinks it).
+    func scaled(_ f: Double) -> Quad {
+        let c = centre
+        func g(_ p: Point2) -> Point2 { c + (p - c) * f }
+        return Quad(g(corners[0]), g(corners[1]), g(corners[2]), g(corners[3]))
+    }
+
     /// Axis-aligned bounding box as (minX, minY, maxX, maxY).
     var bounds: (minX: Double, minY: Double, maxX: Double, maxY: Double) {
         (corners.map { $0.x }.min()!, corners.map { $0.y }.min()!,

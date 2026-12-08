@@ -37,6 +37,12 @@ enum PageMapBuilder {
     ///   - image: the frame at analysis resolution (reader's orientation)
     ///   - pageMask: paper region, any resolution (typically half of `image`)
     static func build(image: RGBAImage, pageMask: BinaryMask) -> AnalysisMaps {
+        build(image: image, pageMask: pageMask, inkMask: nil).maps
+    }
+
+    /// As `build`, and also returns ink points (analysis pixels) for text-angle estimation:
+    /// pixels clearly darker than the local paper level and lying on paper (`inkMask`, if given).
+    static func build(image: RGBAImage, pageMask: BinaryMask, inkMask: BinaryMask?) -> (maps: AnalysisMaps, ink: [Point2]) {
         let w = image.width, h = image.height
         let luma = image.luma()
 
@@ -103,7 +109,19 @@ enum PageMapBuilder {
         for y in 0..<oh { for x in 0..<ow {
             out[(y * ow + x) * 4 + 2] = UInt8(max(0, min(255, bilinear(clusterGrid, pw, ph, x, y, ow, oh))))
         } }
-        return AnalysisMaps(rgba: out)
+        // Ink points: dark against the local paper, and on paper (not on a hand or the desk).
+        var ink: [Point2] = []
+        if let onPaper = inkMask {
+            let step = 1
+            for y in stride(from: 0, to: h, by: step) { for x in stride(from: 0, to: w, by: step) {
+                let mx = min(onPaper.width - 1, x * onPaper.width / w), my = min(onPaper.height - 1, y * onPaper.height / h)
+                guard onPaper[mx, my] == 1 else { continue }
+                let paper = bilinear(level, gw, gh, x * ow / w, y * oh / h, ow, oh)
+                if paper > 60, luma[y * w + x] < 0.7 * paper { ink.append(Point2(Double(x), Double(y))) }
+            } }
+            if ink.count > 20000 { ink = stride(from: 0, to: ink.count, by: ink.count / 20000 + 1).map { ink[$0] } }
+        }
+        return (AnalysisMaps(rgba: out), ink)
     }
 
     /// Mean of the mask cells under one output texel (soft edges where it straddles the border).
