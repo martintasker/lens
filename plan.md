@@ -1,7 +1,12 @@
 # Lens: Initial Implementation Plan
 
-Status: commits 1-3 (skeleton, camera, rotate/invert/keys), 3b (raw snapshot on `x`) and the app icon are done.
-Everything from commit 4 on is still a plan. Revised after the first raw samples and the page-selection requirement (see "Page selection").
+Status: commits 1-6 are done (skeleton, camera, rotate/invert/keys, raw snapshot on `x`, app icon, maximized window, page analysis, spread geometry, page selection and framing). Everything from commit 7 on is still a plan.
+
+Deviations from the plan so far (details in the commit messages):
+- **Detector:** Vision's document segmentation is not used. On open spreads it returned skewed or degenerate quads, so the primary detector is a saturation-based paper mask (cream page vs tan desk and skin) -> largest component -> convex hull -> max-area quad. All in pure Swift, unit-checked.
+- **Build:** plain `swiftc` via `build.sh` (no SwiftPM or XCTest with the installed tools).
+- **Partly visible pages:** framing shows the visible part (the region is clamped to the frame). Completing the page quad beyond the frame (from visible edges and learned aspect) is deferred to the dewarp commits, where it matters.
+- **Known limitation:** a coloured cover (raw1) defeats the saturation mask, because auto-exposure washes the desk out to paper-like. Not handled yet. Revised after the first raw samples and the page-selection requirement (see "Page selection").
 
 ## Decisions carried over
 
@@ -113,7 +118,7 @@ Each commit builds, runs, and is independently reviewable. Tests are added where
 - `Settings` + `KeyBindings`: keys `1`, `2`, `r`, `c`; on-screen state labels.
 - **Done when:** `1` flips the image, `2` inverts it, at full frame rate.
 
-### 4. Page analysis: spread/page quad detection (async)
+### 4. Page analysis: spread/page quad detection (async) [done]
 - `PageAnalyzer`: runs on a background queue on a downscaled copy (~640 px wide) already turned to the reader's orientation, throttled to ~10 Hz, always dropping stale frames.
 - First detector: Vision `VNDetectDocumentSegmentationRequest`, with `VNDetectRectanglesRequest` as fallback. Note the desk in the samples is light tan, so page/desk contrast is modest; this is a real test of Vision.
 - Produces `PageModel { quad, confidence, timestamp }`. Temporal smoothing (exponential filter on corners) with jump rejection, so single bad frames are ignored.
@@ -122,7 +127,7 @@ Each commit builds, runs, and is independently reviewable. Tests are added where
 - **Done when:** on the six raw samples the quad covers the spread (or the visible page) stably; unit checks cover the smoothing filter and geometry helpers.
 - **Review point:** if Vision cannot cope, the focus/brightness hybrid mask (commit 7) is promoted to primary.
 
-### 5. Spread geometry: gutter and per-page quads
+### 5. Spread geometry: gutter and per-page quads [done]
 - Find the spine/gutter within the spread (the dark crease where the two page blocks meet; roughly vertical in reader's frame, but allow tilt) and split the spread into left and right page regions.
 - Each page gets its own quad, which may extend beyond the frame; confidence per page.
 - Learn and remember the page aspect ratio while a whole page is visible, for completing cut-off pages.
@@ -131,7 +136,7 @@ Each commit builds, runs, and is independently reviewable. Tests are added where
 - **Done when:** on the samples both pages are found and labelled correctly, including the thick page-block edge not being mistaken for page.
 - **Review point:** curl at the gutter makes this the second-riskiest step; the left page in the samples is the hard case.
 
-### 6. Page selection and framing (keys a / s / d / f)
+### 6. Page selection and framing (keys a / s / d / f) [done]
 - `Settings.pageTarget` (`left`, `both`, `right`, `auto`), persisted; the four home-row keys; toast "Page: Left" etc. `KeyBindings` table updated, the old trim/threshold keys removed.
 - Renderer takes a **view transform** (source region of interest to window) and eases between regions. First version is a plain crop/zoom of the selected page's quad bounding box (rotation and dewarp come later), aspect-fit with margins.
 - Partial-page completion as described above.

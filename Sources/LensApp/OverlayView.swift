@@ -11,6 +11,9 @@ final class OverlayView: NSView {
     private let label = CATextLayer()
 
     var rotated180 = true
+    /// The part of the displayed image currently shown (display coordinates).
+    var region = Region.full
+    private let clipLayer = CAShapeLayer()
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -27,6 +30,7 @@ final class OverlayView: NSView {
         label.backgroundColor = NSColor.black.withAlphaComponent(0.6).cgColor
         label.contentsScale = NSScreen.main?.backingScaleFactor ?? 2
         layer?.addSublayer(label)
+        layer?.mask = clipLayer
         isHidden = true
     }
     required init?(coder: NSCoder) { fatalError() }
@@ -43,7 +47,7 @@ final class OverlayView: NSView {
         func path(_ pts: [Point2]) -> CGPath {
             let p = CGMutablePath()
             for (i, pt) in pts.enumerated() {
-                let v = viewPoint(forReaderPoint: pt, contentAspect: model.aspect, viewWidth: Double(bounds.width),
+                let v = viewPoint(forReaderPoint: pt, region: region, contentAspect: model.aspect, viewWidth: Double(bounds.width),
                                   viewHeight: Double(bounds.height), rotated180: rotated180)
                 let cg = CGPoint(x: v.x, y: v.y)
                 i == 0 ? p.move(to: cg) : p.addLine(to: cg)
@@ -52,6 +56,11 @@ final class OverlayView: NSView {
             return p
         }
         CATransaction.begin(); CATransaction.setDisableActions(true)
+        // Draw only over the picture, not the bars around it.
+        let fit = fitRect(contentAspect: model.aspect * region.width / region.height,
+                          viewWidth: Double(bounds.width), viewHeight: Double(bounds.height))
+        clipLayer.frame = bounds
+        clipLayer.path = CGPath(rect: CGRect(x: fit.x, y: fit.y, width: fit.width, height: fit.height), transform: nil)
         hullLayer.path = path(model.hull)
         quadLayer.path = path(model.spread.corners)
         leftLayer.path = model.left.map { path($0.corners) }

@@ -14,11 +14,24 @@ check(s.apply(.cycleCamera) == nil, "non-setting action returns nil")
 let saved = s.dictionary
 check(Settings(dictionary: saved) == s, "persistence round-trip")
 check(Settings(dictionary: [:]) == Settings.defaults, "empty dictionary gives defaults")
+check(Settings(dictionary: ["rotate180": true, "invert": false]) == Settings.defaults, "old saved settings still load")
+check(Settings.defaults.pageTarget == .auto, "page target defaults to auto")
+var ps = Settings()
+check(ps.apply(.pageLeft) == "Page: Left" && ps.pageTarget == .left, "page left")
+check(ps.apply(.pageRight) == "Page: Right" && ps.pageTarget == .right, "page right")
+check(ps.apply(.pageBoth) == "Page: Both" && ps.pageTarget == .both, "page both")
+check(Settings(dictionary: ps.dictionary).pageTarget == .both, "page target persists")
+check(ps.apply(.pageAuto) == "Page: Auto" && ps.pageTarget == .auto, "page auto")
+check(Settings(dictionary: ["pageTarget": "nonsense"]).pageTarget == .auto, "bad saved page target falls back")
 _ = s.apply(.reset)
 check(s == Settings.defaults, "reset restores defaults")
 
 check(s.apply(.toggleDebug) == "Debug overlay: on" && s.debugOverlay, "toggle debug overlay")
 check(Settings(dictionary: s.dictionary).debugOverlay, "debug overlay persists")
+
+check(KeyBindings.action(forKeyCode: 0) == .pageLeft && KeyBindings.action(forKeyCode: 1) == .pageBoth
+      && KeyBindings.action(forKeyCode: 2) == .pageRight && KeyBindings.action(forKeyCode: 3) == .pageAuto,
+      "home row selects the page")
 
 // Key bindings: only left-hand keys 1-4, q-r, a-f, z-c (ANSI key codes)
 let allowed: Set<UInt16> = [18, 19, 20, 21,   // 1-4
@@ -56,6 +69,53 @@ let vp = viewPoint(forReaderPoint: Point2(0, 0), contentAspect: 1, viewWidth: 10
 check(vp.x == 0 && vp.y == 100, "reader top-left maps to view top-left when rotated")
 let vp2 = viewPoint(forReaderPoint: Point2(0, 0), contentAspect: 1, viewWidth: 100, viewHeight: 100, rotated180: false)
 check(vp2.x == 100 && vp2.y == 0, "reader top-left maps to view bottom-right when not rotated")
+
+// Framing
+func model(left: Quad?, right: Quad?) -> PageModel {
+    let spread = Quad(Point2(0.2, 0.1), Point2(0.8, 0.1), Point2(0.8, 0.9), Point2(0.2, 0.9))
+    return PageModel(spread: spread, hull: spread.corners,
+                     gutter: left == nil ? nil : Gutter(top: Point2(0.5, 0.1), bottom: Point2(0.5, 0.9), strength: 0.1),
+                     left: left, right: right, confidence: 1, aspect: 16.0 / 9)
+}
+let lq = Quad(Point2(0.2, 0.1), Point2(0.5, 0.1), Point2(0.5, 0.9), Point2(0.2, 0.9))
+let rq = Quad(Point2(0.5, 0.1), Point2(0.8, 0.1), Point2(0.8, 0.9), Point2(0.5, 0.9))
+let two = model(left: lq, right: rq)
+check(Framing.region(for: nil, target: .left) == .full, "no page shows the whole frame")
+let fl = Framing.region(for: two, target: .left), fr = Framing.region(for: two, target: .right)
+check(fl.maxX < 0.55 && fl.minX < 0.2 && fr.minX > 0.45 && fr.maxX > 0.8, "left and right frame their own pages")
+let fb = Framing.region(for: two, target: .both)
+check(fb.minX < 0.2 && fb.maxX > 0.8, "both frames the whole spread")
+check(Framing.region(for: two, target: .auto) == fb, "auto shows both until the focus map exists")
+let single = model(left: nil, right: nil)
+check(Framing.region(for: single, target: .left) == Framing.region(for: single, target: .right), "single page: left = right")
+let tiny = Quad(Point2(0.5, 0.5), Point2(0.52, 0.5), Point2(0.52, 0.52), Point2(0.5, 0.52))
+let tinyRegion = Framing.region(for: model(left: tiny, right: tiny), target: .left)
+check(tinyRegion.width >= 0.25 - 1e-9 && tinyRegion.height >= 0.25 - 1e-9, "never zooms in absurdly far")
+let edge = Quad(Point2(-0.2, -0.1), Point2(0.5, -0.1), Point2(0.5, 1.2), Point2(-0.2, 1.2))
+let edgeRegion = Framing.region(for: model(left: edge, right: rq), target: .left)
+check(edgeRegion.minX == 0 && edgeRegion.minY == 0 && edgeRegion.maxY == 1, "cut-off page is clamped to the frame")
+check(Region(minX: 0.1, minY: 0.2, maxX: 0.4, maxY: 0.6).turned180() == Region(minX: 0.6, minY: 0.4, maxX: 0.9, maxY: 0.8), "turned180")
+
+// Region animation
+let anim = RegionAnimator()
+let dest = Region(minX: 0.2, minY: 0.2, maxX: 0.6, maxY: 0.6)
+anim.setTarget(dest)
+var prev = anim.current.maxDifference(to: dest), monotone = true
+for _ in 0..<120 { anim.step(1.0 / 60); let d = anim.current.maxDifference(to: dest); if d > prev + 1e-12 { monotone = false }; prev = d }
+check(monotone && prev < 0.002, "region approaches its target smoothly and settles within ~2 s")
+let anim2 = RegionAnimator()
+for _ in 0..<5 { anim2.step(1.0 / 60) }
+anim2.setTarget(Region(minX: 0.005, minY: 0, maxX: 1, maxY: 1))
+check(anim2.target == .full, "tiny target changes are ignored (deadband)")
+let anim3 = RegionAnimator(); anim3.setTarget(dest); anim3.step(0.2)
+check(anim3.current.maxDifference(to: dest) < Region.full.maxDifference(to: dest) * 0.1, "about 200 ms covers most of the move")
+
+// Overlay mapping with a zoomed region
+let reg = Region(minX: 0.25, minY: 0, maxX: 0.75, maxY: 1)
+let mid = viewPoint(forReaderPoint: Point2(0.5, 0.5), region: reg, contentAspect: 2, viewWidth: 100, viewHeight: 100, rotated180: true)
+check(abs(mid.x - 50) < 1e-9 && abs(mid.y - 50) < 1e-9, "region centre maps to view centre")
+let edgeP = viewPoint(forReaderPoint: Point2(0.25, 0), region: reg, contentAspect: 2, viewWidth: 100, viewHeight: 100, rotated180: true)
+check(abs(edgeP.x - 0) < 1e-9 && abs(edgeP.y - 100) < 1e-9, "region corner maps to view corner")
 
 // Page detection on a synthetic scene: tan desk, cream page with dark text lines
 func scene(page: (Int, Int, Int, Int)) -> RGBAImage {

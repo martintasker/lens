@@ -8,6 +8,7 @@ enum Shaders {
         float2 scale;     // aspect-fit scale of the quad
         float rotate180;  // 1 = turn the image round by 180 degrees
         float invert;     // 1 = invert colours
+        float4 region;    // part of the displayed image to show: minX, minY, maxX, maxY (0...1, y down)
     };
 
     struct VertexOut {
@@ -20,7 +21,9 @@ enum Shaders {
         float2 c = corners[vid];
         VertexOut out;
         out.position = float4(c * u.scale, 0, 1);
-        float2 uv = float2((c.x + 1) * 0.5, (1 - c.y) * 0.5);
+        // Position within the shown region, then within the displayed image.
+        float2 t = float2((c.x + 1) * 0.5, (1 - c.y) * 0.5);
+        float2 uv = u.region.xy + t * (u.region.zw - u.region.xy);
         out.uv = u.rotate180 > 0.5 ? 1.0 - uv : uv;
         return out;
     }

@@ -29,10 +29,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     var overlayTimer: Timer?
     /// Set by `--input file`: a still image stands in for the camera.
     var stillFrame: CVPixelBuffer?
-    var settings = Settings(dictionary:
-        UserDefaults.standard.dictionary(forKey: "settings") as? [String: Bool] ?? [:]) {
+    var settings: Settings = {
+        var s = Settings(dictionary: UserDefaults.standard.dictionary(forKey: "settings") ?? [:])
+        // `--page left|right|both|auto` overrides the saved choice for this run (testing aid).
+        if let name = AppDelegate.argument(after: "--page"), let t = PageTarget(rawValue: name) { s.pageTarget = t }
+        return s
+    }() {
         didSet {
-            UserDefaults.standard.set(settings.dictionary, forKey: "settings")
+            // Test runs (--screenshot) must not overwrite the user's saved settings.
+            if !Self.headless { UserDefaults.standard.set(settings.dictionary, forKey: "settings") }
             applySettings()
         }
     }
@@ -92,7 +97,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         // Open maximized (filling the screen's usable area), not in full-screen mode.
         if let screen = NSScreen.main { window.setFrame(screen.visibleFrame, display: true) }
         else { window.center() }
-        window.makeKeyAndOrderFront(nil)
+        if !Self.headless { window.makeKeyAndOrderFront(nil) }
         window.makeFirstResponder(view)
         applySettings()
 
@@ -104,13 +109,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { [weak self] in self?.writeScreenshot(to: path) }
         }
         overlayTimer = Timer.scheduledTimer(withTimeInterval: 1 / 30.0, repeats: true) { [weak self] _ in
-            guard let self = self, self.settings.debugOverlay else { return }
-            self.overlay.show(self.analyzer.model)
+            self?.updateFraming()
+            if let self = self, self.settings.debugOverlay { self.showOverlay() }
         }
-        NSApp.activate(ignoringOtherApps: true)
+        if !Self.headless { NSApp.activate(ignoringOtherApps: true) }
     }
 
     // MARK: Actions
+
+    /// Points the view at the page chosen by the user (the renderer eases toward it).
+    func updateFraming() {
+        let region = Framing.region(for: analyzer.model, target: settings.pageTarget)
+        renderer.targetRegion = settings.rotate180 ? region : region.turned180()
+    }
+
+    func showOverlay() {
+        overlay.region = renderer.displayedRegion
+        overlay.show(analyzer.model)
+    }
 
     func applySettings() {
         renderer.rotate180 = settings.rotate180
@@ -191,6 +207,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if let device = sender.representedObject as? AVCaptureDevice { camera.select(device) }
     }
 
+    /// True for `--screenshot` runs: no window is shown and the app never takes focus.
+    static var headless: Bool { screenshotPath != nil }
+
+    static func argument(after flag: String) -> String? {
+        let args = CommandLine.arguments
+        guard let i = args.firstIndex(of: flag), i + 1 < args.count else { return nil }
+        return args[i + 1]
+    }
+
     /// `--screenshot <file>`: after a moment, write the window contents (processed view plus
     /// overlay) to a PNG and quit. Test aid, since the screen cannot be captured directly.
     static var screenshotPath: String? {
@@ -202,13 +227,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     func writeScreenshot(to path: String) {
         let size = window.contentView!.bounds.size
         let w = Int(size.width), h = Int(size.height)
+        updateFraming()
+        renderer.settleAnimation()
         guard let base = renderer.renderImage(width: w, height: h),
               let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0,
                                   space: CGColorSpace(name: CGColorSpace.sRGB)!,
                                   bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue)
         else { print("screenshot failed"); NSApp.terminate(nil); return }
         ctx.draw(base, in: CGRect(x: 0, y: 0, width: w, height: h))
-        overlay.show(analyzer.model)
+        updateFraming()
+        renderer.settleAnimation()
+        showOverlay()
         overlay.layer?.render(in: ctx)
         if let image = ctx.makeImage(),
            let dest = CGImageDestinationCreateWithURL(URL(fileURLWithPath: path) as CFURL, "public.png" as CFString, 1, nil) {
@@ -240,5 +269,5 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 let app = NSApplication.shared
 let delegate = AppDelegate()
 app.delegate = delegate
-app.setActivationPolicy(.regular)
+app.setActivationPolicy(AppDelegate.headless ? .prohibited : .regular)
 app.run()

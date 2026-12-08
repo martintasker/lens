@@ -9,11 +9,23 @@ final class Renderer: NSObject, MTKViewDelegate {
     var rotate180 = true
     var invert = false
 
+    /// Where the view should be heading, in display coordinates (see `Region`). The shown
+    /// region eases toward it each frame.
+    var targetRegion: Region {
+        get { animator.target }
+        set { animator.setTarget(newValue) }
+    }
+    /// The region being drawn right now.
+    var displayedRegion: Region { animator.current }
+    private let animator = RegionAnimator()
+    private var lastDraw: CFTimeInterval = CACurrentMediaTime()
+
     /// Must match `Uniforms` in Shaders.swift.
     private struct Uniforms {
         var scale: SIMD2<Float>
         var rotate180: Float
         var invert: Float
+        var region: SIMD4<Float>
     }
 
     private let device: MTLDevice
@@ -59,6 +71,9 @@ final class Renderer: NSObject, MTKViewDelegate {
     }
 
     func draw(in view: MTKView) {
+        let now = CACurrentMediaTime()
+        animator.step(min(0.1, now - lastDraw))
+        lastDraw = now
         guard let pass = view.currentRenderPassDescriptor,
               let drawable = view.currentDrawable,
               let cmd = queue.makeCommandBuffer(),
@@ -72,19 +87,25 @@ final class Renderer: NSObject, MTKViewDelegate {
     /// Draws the current frame with the current options.
     private func encode(into enc: MTLRenderCommandEncoder, size: CGSize) {
         guard let buffer = frameProvider?(), let tex = texture(from: buffer) else { return }
-        let imageAspect = Float(tex.width) / Float(tex.height)
+        let r = animator.current
+        // Aspect of the shown region in source pixels.
+        let imageAspect = Float(tex.width) / Float(tex.height) * Float(r.width / r.height)
         let viewAspect = Float(size.width / size.height)
-        // Fit the image inside the view, preserving aspect ratio.
+        // Fit the region inside the view, preserving aspect ratio.
         let scale = imageAspect > viewAspect
             ? SIMD2<Float>(1, viewAspect / imageAspect)
             : SIMD2<Float>(imageAspect / viewAspect, 1)
-        var uniforms = Uniforms(scale: scale, rotate180: rotate180 ? 1 : 0, invert: invert ? 1 : 0)
+        var uniforms = Uniforms(scale: scale, rotate180: rotate180 ? 1 : 0, invert: invert ? 1 : 0,
+                                region: SIMD4<Float>(Float(r.minX), Float(r.minY), Float(r.maxX), Float(r.maxY)))
         enc.setRenderPipelineState(pipeline)
         enc.setVertexBytes(&uniforms, length: MemoryLayout<Uniforms>.size, index: 0)
         enc.setFragmentBytes(&uniforms, length: MemoryLayout<Uniforms>.size, index: 0)
         enc.setFragmentTexture(tex, index: 0)
         enc.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4)
     }
+
+    /// Lets the region animation finish (for headless runs that never draw to a window).
+    func settleAnimation() { animator.step(10); }
 
     /// Renders the processed view offscreen at the given pixel size and returns it.
     /// Used for tests and (later) for processed-view snapshots.

@@ -2,14 +2,15 @@
 enum Action: CaseIterable {
     case toggleRotate180, toggleInvert, toggleBinarize, toggleRectify, toggleDewarp
     case cycleCamera, toggleDebug, reset
-    case rectifyTrimDown, rectifyTrimUp, thresholdDarker, thresholdLighter
+    case pageLeft, pageBoth, pageRight, pageAuto
     case focus, snapshot, toggleFullscreen
 }
 
 /// The single place where keys are assigned to actions.
 ///
 /// The right hand stays on the book, so every binding is one unmodified
-/// left-hand key from: 1-4, q-r, a-f, z-c. Keys are identified by physical
+/// left-hand key from: 1-4, q-r, a-f, z-c. The home row (a s d f) is for page
+/// selection, the control used most. Keys are identified by physical
 /// key code (ANSI positions), so they do not move with the keyboard layout.
 enum KeyBindings {
     static let table: [UInt16: Action] = [
@@ -21,10 +22,10 @@ enum KeyBindings {
         13: .cycleCamera,      // w
         14: .toggleDebug,      // e
         15: .reset,            // r
-        0:  .rectifyTrimDown,  // a
-        1:  .rectifyTrimUp,    // s
-        2:  .thresholdDarker,  // d
-        3:  .thresholdLighter, // f
+        0:  .pageLeft,         // a
+        1:  .pageBoth,         // s
+        2:  .pageRight,        // d
+        3:  .pageAuto,         // f
         6:  .focus,            // z
         7:  .snapshot,         // x
         8:  .toggleFullscreen,  // c
