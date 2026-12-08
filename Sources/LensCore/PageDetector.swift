@@ -65,6 +65,9 @@ struct SpreadResult {
     /// The reader's left and right pages (only when a gutter was found).
     var left: Quad?
     var right: Quad?
+    /// Sharpness of each page (see `focusScore`), when the spread was split.
+    var focusLeft: Double?
+    var focusRight: Double?
     /// 0...1: how page-like the region is (solid, reasonably sized).
     var confidence: Double
     /// Width / height of the analysed frame (normalised coordinates are anisotropic).
@@ -107,7 +110,14 @@ extension PageDetector {
                 right = Quad(norm(rq.corners[0]), norm(rq.corners[1]), norm(rq.corners[2]), norm(rq.corners[3]))
             }
         }
+        var focusLeft: Double?, focusRight: Double?
+        if let l = left, let r = right {
+            let lumaFull = image.luma()
+            focusLeft = focusScore(luma: lumaFull, width: image.width, height: image.height, quad: l)
+            focusRight = focusScore(luma: lumaFull, width: image.width, height: image.height, quad: r)
+        }
         return SpreadResult(hull: hull, spread: quad, areaFraction: Double(area) / total, gutter: gutter, left: left, right: right,
+                            focusLeft: focusLeft, focusRight: focusRight,
                             confidence: confidence, aspect: Double(image.width) / Double(image.height))
     }
 }
@@ -192,5 +202,83 @@ extension PageDetector {
             if c != 0 { if sign != 0 && (c > 0) != (sign > 0) { return false }; sign = c }
         }
         return true
+    }
+}
+
+extension PageDetector {
+    /// How sharp the image is inside a (normalised) quad: the mean of the strongest 10% of
+    /// Laplacian responses, divided by the mean brightness so a shadowed page is not
+    /// penalised for being dim. Printed text gives plenty of edges; a defocused page loses
+    /// the peaks. A blank page scores low whatever its focus (nothing to measure).
+    static func focusScore(luma: [Float], width: Int, height: Int, quad: Quad) -> Double {
+        let px = quad.corners.map { Point2($0.x * Double(width), $0.y * Double(height)) }
+        let b = Quad(px[0], px[1], px[2], px[3]).bounds
+        let x0 = max(1, Int(b.minX)), x1 = min(width - 2, Int(b.maxX))
+        let y0 = max(1, Int(b.minY)), y1 = min(height - 2, Int(b.maxY))
+        guard x1 > x0, y1 > y0 else { return 0 }
+        let inside = Quad(px[0], px[1], px[2], px[3])
+
+        var histogram = [Int](repeating: 0, count: 256)   // |Laplacian| in steps of 2
+        var count = 0
+        var brightness: Double = 0
+        for y in y0...y1 { for x in x0...x1 {
+            guard inside.contains(Point2(Double(x), Double(y))) else { continue }
+            let i = y * width + x
+            let lap = abs(4 * luma[i] - luma[i - 1] - luma[i + 1] - luma[i - width] - luma[i + width])
+            histogram[min(255, Int(lap / 2))] += 1
+            brightness += Double(luma[i]); count += 1
+        } }
+        guard count > 50, brightness > 0 else { return 0 }
+        let keep = max(1, count / 10)
+        var taken = 0, sum = 0.0
+        for bin in stride(from: 255, through: 0, by: -1) where taken < keep {
+            let n = min(histogram[bin], keep - taken)
+            sum += Double(n) * (Double(bin) * 2 + 1)
+            taken += n
+        }
+        return (sum / Double(taken)) / (brightness / Double(count))
+    }
+}
+
+/// Chooses which page `auto` shows: the sharper one, but only switching when the other
+/// page has been clearly sharper for a while, so it does not flip on small focus changes.
+final class AutoPageSelector {
+    /// The other page must score this many times higher than the current one...
+    var margin = 1.3
+    /// ...continuously for this many seconds.
+    var holdTime = 0.7
+    /// Both scores must exceed this for the comparison to mean anything (blank pages).
+    var minimumScore = 0.05
+
+    private(set) var choice: PageTarget = .both
+    private var challengerSince: Double?
+
+    /// The page to show now (`left`, `right` or `both`).
+    func resolve(_ model: PageModel?, at time: Double) -> PageTarget {
+        guard let m = model else { return choice }
+        guard m.gutter != nil, let l = m.focusLeft, let r = m.focusRight else {
+            // One page in view: nothing to choose between.
+            challengerSince = nil
+            return .both
+        }
+        guard max(l, r) >= minimumScore else { return choice == .both ? .both : choice }
+        let sharper: PageTarget = l >= r ? .left : .right
+        let (best, current) = sharper == .left ? (l, r) : (r, l)
+
+        switch choice {
+        case .left, .right:
+            if sharper == choice { challengerSince = nil; return choice }
+            // The other page is sharper; is it so by enough, for long enough?
+            if best > current * margin {
+                let since = challengerSince ?? time
+                challengerSince = since
+                if time - since >= holdTime { choice = sharper; challengerSince = nil }
+            } else {
+                challengerSince = nil
+            }
+        default:
+            choice = sharper; challengerSince = nil   // first look: take the sharper page
+        }
+        return choice
     }
 }

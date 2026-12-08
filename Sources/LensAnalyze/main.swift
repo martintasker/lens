@@ -66,6 +66,7 @@ for path in args.dropFirst(2) {
             drawQuad(l, in: ctx, w: frame.width, h: frame.height, color: CGColor(red: 0, green: 0.4, blue: 1, alpha: 1))
             drawQuad(rr, in: ctx, w: frame.width, h: frame.height, color: CGColor(red: 1, green: 0, blue: 1, alpha: 1))
             drawQuad(Quad(g.top, g.bottom, g.bottom, g.top), in: ctx, w: frame.width, h: frame.height, color: CGColor(red: 1, green: 1, blue: 1, alpha: 1))
+            print("\(name): focus L \(String(format: "%.2f", r.focusLeft ?? -1)) R \(String(format: "%.2f", r.focusRight ?? -1))")
             print("\(name): gutter strength \(String(format: "%.3f", g.strength))")
         } else { print("\(name): no gutter") }
         print("\(name): area \(String(format: "%.2f", r.areaFraction)) conf \(String(format: "%.2f", r.confidence))")

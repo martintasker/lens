@@ -13,24 +13,29 @@ final class OverlayView: NSView {
     var rotated180 = true
     /// The part of the displayed image currently shown (display coordinates).
     var region = Region.full
+    /// For auto mode: the page currently chosen.
+    var autoChoice: PageTarget?
     private let clipLayer = CAShapeLayer()
+    /// Holds the outlines, clipped to the picture; the label sits outside it.
+    private let shapes = CALayer()
 
     override init(frame: NSRect) {
         super.init(frame: frame)
         wantsLayer = true
         layer?.backgroundColor = nil
+        layer?.addSublayer(shapes)
         let blue = NSColor(calibratedRed: 0.2, green: 0.55, blue: 1, alpha: 1)
         for (l, color, width) in [(hullLayer, NSColor.yellow, CGFloat(1.5)), (quadLayer, NSColor.red, CGFloat(2)),
                                   (leftLayer, blue, CGFloat(3)), (rightLayer, NSColor.magenta, CGFloat(3)),
                                   (gutterLayer, NSColor.white, CGFloat(3))] {
             l.fillColor = nil; l.strokeColor = color.cgColor; l.lineWidth = width; l.lineJoin = .round
-            layer?.addSublayer(l)
+            shapes.addSublayer(l)
         }
         label.fontSize = 14; label.foregroundColor = NSColor.white.cgColor
         label.backgroundColor = NSColor.black.withAlphaComponent(0.6).cgColor
         label.contentsScale = NSScreen.main?.backingScaleFactor ?? 2
         layer?.addSublayer(label)
-        layer?.mask = clipLayer
+        shapes.mask = clipLayer
         isHidden = true
     }
     required init?(coder: NSCoder) { fatalError() }
@@ -59,6 +64,7 @@ final class OverlayView: NSView {
         // Draw only over the picture, not the bars around it.
         let fit = fitRect(contentAspect: model.aspect * region.width / region.height,
                           viewWidth: Double(bounds.width), viewHeight: Double(bounds.height))
+        shapes.frame = bounds
         clipLayer.frame = bounds
         clipLayer.path = CGPath(rect: CGRect(x: fit.x, y: fit.y, width: fit.width, height: fit.height), transform: nil)
         hullLayer.path = path(model.hull)
@@ -66,8 +72,13 @@ final class OverlayView: NSView {
         leftLayer.path = model.left.map { path($0.corners) }
         rightLayer.path = model.right.map { path($0.corners) }
         gutterLayer.path = model.gutter.map { path([$0.top, $0.bottom]) }
-        label.string = String(format: model.gutter == nil ? " one page  conf %.2f " : " spread  conf %.2f ", model.confidence)
-        label.frame = CGRect(x: 12, y: bounds.height - 30, width: 190, height: 20)
+        var text = String(format: model.gutter == nil ? " one page  conf %.2f " : " spread  conf %.2f ", model.confidence)
+        if let l = model.focusLeft, let r = model.focusRight {
+            text += String(format: " focus L %.2f R %.2f ", l, r)
+            if let c = autoChoice { text += " auto: \(c.rawValue) " }
+        }
+        label.string = text
+        label.frame = CGRect(x: 12, y: bounds.height - 30, width: 420, height: 20)
         CATransaction.commit()
     }
 }

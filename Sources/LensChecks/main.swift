@@ -75,7 +75,7 @@ func model(left: Quad?, right: Quad?) -> PageModel {
     let spread = Quad(Point2(0.2, 0.1), Point2(0.8, 0.1), Point2(0.8, 0.9), Point2(0.2, 0.9))
     return PageModel(spread: spread, hull: spread.corners,
                      gutter: left == nil ? nil : Gutter(top: Point2(0.5, 0.1), bottom: Point2(0.5, 0.9), strength: 0.1),
-                     left: left, right: right, confidence: 1, aspect: 16.0 / 9)
+                     left: left, right: right, focusLeft: nil, focusRight: nil, confidence: 1, aspect: 16.0 / 9)
 }
 let lq = Quad(Point2(0.2, 0.1), Point2(0.5, 0.1), Point2(0.5, 0.9), Point2(0.2, 0.9))
 let rq = Quad(Point2(0.5, 0.1), Point2(0.8, 0.1), Point2(0.8, 0.9), Point2(0.5, 0.9))
@@ -95,6 +95,37 @@ let edge = Quad(Point2(-0.2, -0.1), Point2(0.5, -0.1), Point2(0.5, 1.2), Point2(
 let edgeRegion = Framing.region(for: model(left: edge, right: rq), target: .left)
 check(edgeRegion.minX == 0 && edgeRegion.minY == 0 && edgeRegion.maxY == 1, "cut-off page is clamped to the frame")
 check(Region(minX: 0.1, minY: 0.2, maxX: 0.4, maxY: 0.6).turned180() == Region(minX: 0.6, minY: 0.4, maxX: 0.9, maxY: 0.8), "turned180")
+
+// Focus score: sharp text beats blurred text, and brightness does not matter
+func textPatch(blurRadius: Int, brightness: Float) -> [Float] {
+    var l = [Float](repeating: 230 * brightness, count: 200 * 100)
+    for y in stride(from: 8, to: 92, by: 7) { for x in 10..<190 where (x / 3) % 2 == 0 { l[y * 200 + x] = 40 * brightness; l[(y + 1) * 200 + x] = 40 * brightness } }
+    return blurRadius > 0 ? PageDetector.boxBlur(l, width: 200, height: 100, radius: blurRadius) : l
+}
+let whole = Quad(Point2(0.05, 0.05), Point2(0.95, 0.05), Point2(0.95, 0.95), Point2(0.05, 0.95))
+let sharpScore = PageDetector.focusScore(luma: textPatch(blurRadius: 0, brightness: 1), width: 200, height: 100, quad: whole)
+let blurScore = PageDetector.focusScore(luma: textPatch(blurRadius: 2, brightness: 1), width: 200, height: 100, quad: whole)
+let dimScore = PageDetector.focusScore(luma: textPatch(blurRadius: 0, brightness: 0.5), width: 200, height: 100, quad: whole)
+check(sharpScore > blurScore * 1.5, "sharp text scores clearly above blurred text")
+check(abs(sharpScore - dimScore) < 0.05 * sharpScore, "focus score ignores overall brightness")
+
+// Auto page selection
+func focusModel(_ l: Double, _ r: Double) -> PageModel {
+    var m = model(left: lq, right: rq); m.focusLeft = l; m.focusRight = r; return m
+}
+let auto = AutoPageSelector()
+check(auto.resolve(nil, at: 0) == .both, "no model: both")
+check(auto.resolve(focusModel(0.5, 0.2), at: 0) == .left, "first look takes the sharper page")
+check(auto.resolve(focusModel(0.5, 0.55), at: 1) == .left, "a marginal difference does not switch")
+check(auto.resolve(focusModel(0.3, 0.6), at: 2) == .left, "a clear difference does not switch at once")
+check(auto.resolve(focusModel(0.3, 0.6), at: 2.5) == .left, "...nor after half a second")
+check(auto.resolve(focusModel(0.3, 0.6), at: 2.8) == .right, "...but does after the hold time")
+check(auto.resolve(focusModel(0.3, 0.6), at: 3.0) == .right, "and stays")
+_ = auto.resolve(focusModel(0.6, 0.3), at: 4.0)
+check(auto.resolve(focusModel(0.3, 0.6), at: 4.3) == .right, "a flicker back resets the timer")
+check(auto.resolve(single, at: 5) == .both, "single page: both")
+let blank = AutoPageSelector(); _ = blank.resolve(focusModel(0.4, 0.1), at: 0)
+check(blank.resolve(focusModel(0.01, 0.03), at: 10) == .left, "blank pages keep the previous choice")
 
 // Region animation
 let anim = RegionAnimator()
@@ -170,7 +201,7 @@ check(PageDetector.detectSpread(scene(page: (60, 20, 260, 160)))?.gutter == nil,
 // Tracker
 func result(_ shift: Double, conf: Double = 1) -> SpreadResult {
     let q = Quad(Point2(0.2 + shift, 0.1), Point2(0.8 + shift, 0.1), Point2(0.8 + shift, 0.9), Point2(0.2 + shift, 0.9))
-    return SpreadResult(hull: q.corners, spread: q, areaFraction: 0.5, gutter: nil, left: nil, right: nil, confidence: conf, aspect: 16.0 / 9)
+    return SpreadResult(hull: q.corners, spread: q, areaFraction: 0.5, gutter: nil, left: nil, right: nil, focusLeft: nil, focusRight: nil, confidence: conf, aspect: 16.0 / 9)
 }
 let tracker = PageTracker()
 check(tracker.update(nil, at: 0) == nil, "no model before any detection")

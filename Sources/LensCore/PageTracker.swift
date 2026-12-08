@@ -8,6 +8,9 @@ struct PageModel {
     var gutter: Gutter?
     var left: Quad?
     var right: Quad?
+    /// Sharpness of each page (smoothed), when the spread was split.
+    var focusLeft: Double?
+    var focusRight: Double?
     var confidence: Double
     var aspect: Double
 
@@ -29,6 +32,9 @@ struct PageModel {
         if let g = gutter, let mg = m.gutter, let l = left, let ml = m.left, let rr = right, let mr = m.right {
             r.gutter = g.lerp(to: mg, t); r.left = l.lerp(to: ml, t); r.right = rr.lerp(to: mr, t)
         }
+        // Sharpness is noisy frame to frame; average it more heavily than the geometry.
+        if let a = focusLeft, let b = m.focusLeft { r.focusLeft = a + (b - a) * 0.3 }
+        if let a = focusRight, let b = m.focusRight { r.focusRight = a + (b - a) * 0.3 }
         return r
     }
 }
@@ -60,7 +66,7 @@ final class PageTracker {
             return expireIfStale(at: time)
         }
         let measured = PageModel(spread: r.spread, hull: r.hull, gutter: r.gutter, left: r.left, right: r.right,
-                                 confidence: r.confidence, aspect: r.aspect)
+                                 focusLeft: r.focusLeft, focusRight: r.focusRight, confidence: r.confidence, aspect: r.aspect)
 
         guard let current = model else {
             model = measured; lastAccepted = time; resetCandidate()

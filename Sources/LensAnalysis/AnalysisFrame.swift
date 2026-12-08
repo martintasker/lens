@@ -11,7 +11,7 @@ struct AnalysisFrame {
     let image: CGImage     // RGBA, reader's orientation
     let rgba: RGBAImage    // same pixels, in plain memory for the pure analysis code
 
-    static let defaultWidth = 320
+    static let defaultWidth = 640
 
     private static let ciContext = CIContext(options: [.useSoftwareRenderer: false])
 

@@ -1,6 +1,6 @@
 # Lens: Initial Implementation Plan
 
-Status: commits 1-6 are done (skeleton, camera, rotate/invert/keys, raw snapshot on `x`, app icon, maximized window, page analysis, spread geometry, page selection and framing). Everything from commit 7 on is still a plan.
+Status: commits 1-6 are done (skeleton, camera, rotate/invert/keys, raw snapshot on `x`, app icon, maximized window, page analysis, spread geometry, page selection and framing). Commit 7 (focus and Auto) is done too; from commit 8 on is still a plan.
 
 Deviations from the plan so far (details in the commit messages):
 - **Detector:** Vision's document segmentation is not used. On open spreads it returned skewed or degenerate quads, so the primary detector is a saturation-based paper mask (cream page vs tan desk and skin) -> largest component -> convex hull -> max-area quad. All in pure Swift, unit-checked.
@@ -144,7 +144,9 @@ Each commit builds, runs, and is independently reviewable. Tests are added where
 - **Done when:** on a live spread, `a`/`d` fill the window with that page and `s` shows both, smoothly, with no jitter.
 - This commit also creates the **view-transform stage that zoom and scroll will later use** (see roadmap).
 
-### 7. Focus-weighted page mask (and Auto mode)
+### 7. Focus score and Auto mode [done]
+- Built as: per-page sharpness score (mean of the strongest 10% of Laplacian responses in the page quad, divided by mean brightness); `AutoPageSelector` switches only when the other page is >1.3x sharper for 0.7 s. The soft page-mask texture moved into commit 8, where it is first used.
+- Original plan text:
 - Per-tile sharpness map (Laplacian variance, via Accelerate or Metal Performance Shaders) on the downscaled frame, combined with brightness and the page quads into a soft **page mask** texture.
 - `auto` selects the sharper page with hysteresis (needs to be sharper by a margin, for a short time) to avoid flipping.
 - **Done when:** mask follows the in-focus page and excludes desk, hands and the loose papers; `f` follows the sharper page.

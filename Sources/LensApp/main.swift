@@ -26,6 +26,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     let camera = CameraManager()
     let analyzer = PageAnalyzer()
     let overlay = OverlayView(frame: .zero)
+    let autoPage = AutoPageSelector()
     var overlayTimer: Timer?
     /// Set by `--input file`: a still image stands in for the camera.
     var stillFrame: CVPixelBuffer?
@@ -33,6 +34,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         var s = Settings(dictionary: UserDefaults.standard.dictionary(forKey: "settings") ?? [:])
         // `--page left|right|both|auto` overrides the saved choice for this run (testing aid).
         if let name = AppDelegate.argument(after: "--page"), let t = PageTarget(rawValue: name) { s.pageTarget = t }
+        if CommandLine.arguments.contains("--overlay") { s.debugOverlay = true }
         return s
     }() {
         didSet {
@@ -119,12 +121,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     /// Points the view at the page chosen by the user (the renderer eases toward it).
     func updateFraming() {
-        let region = Framing.region(for: analyzer.model, target: settings.pageTarget)
+        let region = Framing.region(for: analyzer.model, target: effectivePage())
         renderer.targetRegion = settings.rotate180 ? region : region.turned180()
+    }
+
+    /// The page actually shown: the user's choice, or for `auto` the sharper page.
+    func effectivePage() -> PageTarget {
+        guard settings.pageTarget == .auto else { return settings.pageTarget }
+        return autoPage.resolve(analyzer.model, at: ProcessInfo.processInfo.systemUptime)
     }
 
     func showOverlay() {
         overlay.region = renderer.displayedRegion
+        overlay.autoChoice = settings.pageTarget == .auto ? autoPage.choice : nil
         overlay.show(analyzer.model)
     }
 
