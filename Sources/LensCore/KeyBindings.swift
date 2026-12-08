@@ -3,14 +3,16 @@ enum Action: CaseIterable {
     case toggleRotate180, toggleInvert, toggleBinarize, toggleRectify, toggleDewarp
     case cycleCamera, toggleDebug, reset
     case pageLeft, pageBoth, pageRight, pageAuto
-    case focus, snapshot, toggleFullscreen
+    case zoomUp, zoomDown
+    case snapshot
 }
 
 /// The single place where keys are assigned to actions.
 ///
 /// The right hand stays on the book, so every binding is one unmodified
-/// left-hand key from: 1-4, q-r, a-f, z-c. The home row (a s d f) is for page
-/// selection, the control used most. Keys are identified by physical
+/// left-hand key from: 1-4, q-r, a-f, z-c. The home row is for the controls used most:
+/// a / s / d choose the page (and return to the whole page), f / c scroll up / down
+/// through it at full width. Full screen is the standard Ctrl-Cmd-F menu item. Keys are identified by physical
 /// key code (ANSI positions), so they do not move with the keyboard layout.
 enum KeyBindings {
     static let table: [UInt16: Action] = [
@@ -25,10 +27,10 @@ enum KeyBindings {
         0:  .pageLeft,         // a
         1:  .pageBoth,         // s
         2:  .pageRight,        // d
-        3:  .pageAuto,         // f
-        6:  .focus,            // z
+        3:  .zoomUp,           // f
+        6:  .pageAuto,         // z
         7:  .snapshot,         // x
-        8:  .toggleFullscreen,  // c
+        8:  .zoomDown,         // c
     ]
 
     static func action(forKeyCode code: UInt16) -> Action? { table[code] }

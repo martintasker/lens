@@ -30,8 +30,9 @@ check(s.apply(.toggleDebug) == "Debug overlay: on" && s.debugOverlay, "toggle de
 check(Settings(dictionary: s.dictionary).debugOverlay, "debug overlay persists")
 
 check(KeyBindings.action(forKeyCode: 0) == .pageLeft && KeyBindings.action(forKeyCode: 1) == .pageBoth
-      && KeyBindings.action(forKeyCode: 2) == .pageRight && KeyBindings.action(forKeyCode: 3) == .pageAuto,
-      "home row selects the page")
+      && KeyBindings.action(forKeyCode: 2) == .pageRight && KeyBindings.action(forKeyCode: 6) == .pageAuto,
+      "a / s / d / z choose the page")
+check(KeyBindings.action(forKeyCode: 3) == .zoomUp && KeyBindings.action(forKeyCode: 8) == .zoomDown, "f / c scroll up / down")
 
 // Key bindings: only left-hand keys 1-4, q-r, a-f, z-c (ANSI key codes)
 let allowed: Set<UInt16> = [18, 19, 20, 21,   // 1-4
@@ -255,6 +256,61 @@ check(auto.resolve(focusModel(0.3, 0.6), at: 4.3) == .right, "a flicker back res
 check(auto.resolve(single, at: 5) == .both, "single page: both")
 let blank = AutoPageSelector(); _ = blank.resolve(focusModel(0.4, 0.1), at: 0)
 check(blank.resolve(focusModel(0.01, 0.03), at: 10) == .left, "blank pages keep the previous choice")
+
+// Page zoom: stepping through a tall page at full width
+var z = PageZoom()
+check(z.stop(count: 4) == nil, "starts on the whole page")
+check(z.up(count: 1) == nil && z.stop == nil, "a page that fits has nothing to scroll")
+check(z.up(count: 4) == "Zoom: top" && z.stop == 0, "up from the whole page goes to the top")
+check(z.up(count: 4) == "Zoom: top" && z.stop == 0, "up at the top stays at the top")
+check(z.down(count: 4) == "Zoom: middle 2/4" && z.stop == 1, "down steps through the middle")
+check(z.down(count: 4) == "Zoom: middle 3/4" && z.down(count: 4) == "Zoom: bottom" && z.stop == 3, "down reaches the bottom")
+check(z.down(count: 4) == "Zoom: bottom" && z.stop == 3, "down at the bottom stays")
+check(z.up(count: 4) == "Zoom: middle 3/4", "up steps back")
+z.reset()
+check(z.stop == nil, "reset returns to the whole page")
+check(z.down(count: 4) == "Zoom: bottom", "down from the whole page goes to the bottom")
+check(z.stop(count: 2) == 1, "a stop is kept inside a smaller range")
+check(PageZoom.parse("top") == 0 && PageZoom.parse("bottom") == Int.max && PageZoom.parse("2") == 2 && PageZoom.parse("x") == nil, "parse")
+
+// Page zoom geometry: a tall portrait page in a 16:9 window
+let tallQuad = Quad(Point2(0.35, 0.02), Point2(0.65, 0.02), Point2(0.65, 0.98), Point2(0.35, 0.98))
+var tallModel = PageModel(spread: tallQuad, hull: tallQuad.corners, gutter: nil, left: nil, right: nil, focusLeft: nil, focusRight: nil, confidence: 1, aspect: 16.0 / 9)
+let tallFit = Framing.region(for: tallModel, target: .both)
+let stops = Framing.zoomStopCount(for: tallModel, target: .both)
+check(stops >= 3, "a tall page needs several stops (got \(stops))")
+check(Framing.zoomStopCount(for: nil, target: .both) == 1, "no page: nothing to scroll")
+let wideQuad = Quad(Point2(0.1, 0.3), Point2(0.9, 0.3), Point2(0.9, 0.7), Point2(0.1, 0.7))
+let wideModel = PageModel(spread: wideQuad, hull: wideQuad.corners, gutter: nil, left: nil, right: nil, focusLeft: nil, focusRight: nil, confidence: 1, aspect: 16.0 / 9)
+check(Framing.zoomStopCount(for: wideModel, target: .both) == 1, "a page that already fits has one stop")
+check(Framing.region(for: wideModel, target: .both, zoomStop: 0) == Framing.region(for: wideModel, target: .both), "...and zooming it changes nothing")
+let top = Framing.region(for: tallModel, target: .both, zoomStop: 0)
+let bottom = Framing.region(for: tallModel, target: .both, zoomStop: stops - 1)
+let middle = Framing.region(for: tallModel, target: .both, zoomStop: 1)
+check(abs(top.w - tallFit.w) < 1e-9 && abs(bottom.w - tallFit.w) < 1e-9, "zoomed views keep the page's full width")
+check(abs(top.h - tallFit.w / (16.0 / 9)) < 1e-9, "zoomed view has the window's aspect")
+check(abs((top.cy - top.h / 2) - (tallFit.cy - tallFit.h / 2)) < 1e-9, "top stop is aligned with the top of the page")
+check(abs((bottom.cy + bottom.h / 2) - (tallFit.cy + tallFit.h / 2)) < 1e-9, "bottom stop is aligned with the bottom of the page")
+check(middle.cy > top.cy && middle.cy < bottom.cy, "middle stops lie between")
+var overlapOK = true
+for k in 0..<(stops - 1) {
+    let a = Framing.region(for: tallModel, target: .both, zoomStop: k), b = Framing.region(for: tallModel, target: .both, zoomStop: k + 1)
+    if (a.cy + a.h / 2) - (b.cy - b.h / 2) < 0.1 * a.h { overlapOK = false }   // consecutive views must overlap
+}
+check(overlapOK, "consecutive stops overlap, so no line is skipped")
+// A turned page scrolls along its own axis and stays inside the page's fit region
+tallModel.angleSpread = AngleEstimate(degrees: 12, confidence: 1)
+let turnedFit = Framing.region(for: tallModel, target: .both, rectify: true)
+let turnedTop = Framing.region(for: tallModel, target: .both, rectify: true, zoomStop: 0)
+let turnedBottom = Framing.region(for: tallModel, target: .both, rectify: true, zoomStop: Framing.zoomStopCount(for: tallModel, target: .both, rectify: true) - 1)
+check(abs(turnedTop.angle - turnedFit.angle) < 1e-12, "zoomed view keeps the page's turn")
+var inside = true
+for r in [turnedTop, turnedBottom] { for c in r.corners {
+    let rel = turnedFit.relative(c)
+    if rel.x < -1e-9 || rel.x > 1 + 1e-9 || rel.y < -1e-9 || rel.y > 1 + 1e-9 { inside = false }
+} }
+check(inside, "zoomed views of a turned page stay within the page")
+check(abs(turnedFit.relative(turnedTop.corners[0]).y) < 1e-9 && abs(turnedFit.relative(turnedBottom.corners[2]).y - 1) < 1e-9, "top and bottom stops touch the page's own top and bottom edges")
 
 // Region animation
 let anim = RegionAnimator()

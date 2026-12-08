@@ -72,8 +72,51 @@ enum Framing {
     /// - With `rectify`, the view is turned to follow the page's measured rotation.
     /// - With no rotation, a page cut off by the frame edge shows what is visible (clamped).
     /// - `auto` must be resolved by the caller to left/right/both first.
+    ///
+    /// With `zoomStop` set (and a page too tall to fit at full width), the view is instead the
+    /// page's full width at that stop of a top-to-bottom scroll; see `zoomStopCount`.
     static func region(for model: PageModel?, target: PageTarget, rectify: Bool = false,
-                       frameAspect: Double = 16.0 / 9, margin: Double = 0.03, minimumSize: Double = 0.25) -> ViewRegion {
+                       frameAspect: Double = 16.0 / 9, viewAspect: Double = 16.0 / 9, zoomStop: Int? = nil,
+                       margin: Double = 0.03, minimumSize: Double = 0.25) -> ViewRegion {
+        let fit = fitRegion(for: model, target: target, rectify: rectify, frameAspect: frameAspect,
+                            margin: margin, minimumSize: minimumSize)
+        guard let stop = zoomStop else { return fit }
+        return zoomed(fit, stop: stop, viewAspect: viewAspect)
+    }
+
+    /// How tall the view is when it shows `fit`'s full width in a window of the given aspect.
+    private static func visibleHeight(_ fit: ViewRegion, viewAspect: Double) -> Double { fit.w / viewAspect }
+
+    /// Number of stops in the top-to-bottom scroll at full width: 1 when the page already fits
+    /// (nothing to scroll), otherwise enough that consecutive stops overlap by about a fifth.
+    static func zoomStopCount(for model: PageModel?, target: PageTarget, rectify: Bool = false,
+                              frameAspect: Double = 16.0 / 9, viewAspect: Double = 16.0 / 9) -> Int {
+        guard model != nil else { return 1 }
+        let fit = fitRegion(for: model, target: target, rectify: rectify, frameAspect: frameAspect,
+                            margin: 0.03, minimumSize: 0.25)
+        let v = visibleHeight(fit, viewAspect: viewAspect)
+        guard v < fit.h * 0.98 else { return 1 }
+        return max(2, Int(ceil((fit.h - v) / (0.8 * v))) + 1)
+    }
+
+    /// `fit` scrolled to stop `stop` (0 = top aligned ... last = bottom aligned), at full width.
+    private static func zoomed(_ fit: ViewRegion, stop: Int, viewAspect: Double) -> ViewRegion {
+        let v = visibleHeight(fit, viewAspect: viewAspect)
+        guard v < fit.h * 0.98 else { return fit }
+        let n = max(2, Int(ceil((fit.h - v) / (0.8 * v))) + 1)
+        let t = Double(max(0, min(n - 1, stop))) / Double(n - 1)
+        // Offset of the view's centre from the page's centre, along the page's own vertical axis.
+        let delta = -fit.h / 2 + v / 2 + t * (fit.h - v)
+        let c = cos(fit.angle), s = sin(fit.angle)
+        var r = fit
+        r.h = v
+        r.cx = fit.cx - delta * s
+        r.cy = fit.cy + delta * c
+        return r
+    }
+
+    private static func fitRegion(for model: PageModel?, target: PageTarget, rectify: Bool,
+                                  frameAspect: Double, margin: Double, minimumSize: Double) -> ViewRegion {
         guard let m = model else { return .full(aspect: frameAspect) }
         let a = m.aspect
         let quad: Quad
@@ -146,4 +189,50 @@ final class RegionAnimator {
 
     /// Jump straight to the target (no animation).
     func snap() { current = target }
+}
+
+/// Where the user has scrolled to, in the full-width view of the chosen page.
+/// `nil` means the whole page is in view (the default; the page keys return to it).
+struct PageZoom: Equatable {
+    private(set) var stop: Int?
+
+    /// The stop to use now, kept inside the range the current geometry allows.
+    func stop(count: Int) -> Int? {
+        guard count > 1, let s = stop else { return nil }
+        return min(s, count - 1)
+    }
+
+    mutating func reset() { stop = nil }
+
+    /// Scroll toward the top; from the whole-page view, jump to the top. Returns a short
+    /// description for display, or nil when there is nothing to scroll.
+    mutating func up(count: Int) -> String? {
+        guard count > 1 else { stop = nil; return nil }
+        let current = stop(count: count)
+        let next = current.map { max(0, $0 - 1) } ?? 0
+        stop = next
+        return PageZoom.name(next, of: count)
+    }
+
+    /// Scroll toward the bottom; from the whole-page view, jump to the bottom.
+    mutating func down(count: Int) -> String? {
+        guard count > 1 else { stop = nil; return nil }
+        let current = stop(count: count)
+        let next = current.map { min(count - 1, $0 + 1) } ?? count - 1
+        stop = next
+        return PageZoom.name(next, of: count)
+    }
+
+    static func name(_ stop: Int, of count: Int) -> String {
+        if stop == 0 { return "Zoom: top" }
+        if stop == count - 1 { return "Zoom: bottom" }
+        return "Zoom: middle \(stop + 1)/\(count)"
+    }
+
+    /// For tests and command-line use: "top", "bottom" or a stop number.
+    static func parse(_ text: String) -> Int? {
+        switch text { case "top": return 0; case "bottom": return Int.max; default: return Int(text) }
+    }
+
+    init(stop: Int? = nil) { self.stop = stop }
 }

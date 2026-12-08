@@ -1,6 +1,6 @@
 # Lens: Initial Implementation Plan
 
-Status: commits 1-6 are done (skeleton, camera, rotate/invert/keys, raw snapshot on `x`, app icon, maximized window, page analysis, spread geometry, page selection and framing). Commits 7 (focus and Auto), 8 (binarize) and 10 (rectify) are done too; 9 (page-turn robustness) and 11-13 are still plans.
+Status: commits 1-6 are done (skeleton, camera, rotate/invert/keys, raw snapshot on `x`, app icon, maximized window, page analysis, spread geometry, page selection and framing). Commits 7 (focus and Auto), 8 (binarize) and 10 (rectify) and the page zoom (f / c) are done too; 9 (page-turn robustness) and 11-13 are still plans.
 
 Deviations from the plan so far (details in the commit messages):
 - **Detector:** Vision's document segmentation is not used. On open spreads it returned skewed or degenerate quads, so the primary detector is a saturation-based paper mask (cream page vs tan desk and skin) -> largest component -> convex hull -> max-area quad. All in pure Swift, unit-checked.
@@ -23,22 +23,23 @@ The **home row (`a s d f`) is reserved for page selection**, the control used mo
 
 | Key | Action |
 |---|---|
-| `a` | **Page: Left** (reader's left page) |
-| `s` | **Page: Both** (whole spread, no cropping) |
-| `d` | **Page: Right** (reader's right page) |
-| `f` | **Page: Auto** (follow whichever page is most in focus) |
+| `a` | **Page: Left** (reader's left page; returns to the whole page) |
+| `s` | **Page: Both** (whole spread; returns to the whole page) |
+| `d` | **Page: Right** (reader's right page; returns to the whole page) |
+| `f` | **Scroll up** through the page at full width (from the whole page: jump to the top) |
+| `c` | **Scroll down** (from the whole page: jump to the bottom) |
+| `z` | **Page: Auto** (follow whichever page is most in focus; holds still while scrolled) |
 | `1` | Toggle rotate 180° (neutral mode on/off) |
 | `2` | Toggle invert colours |
 | `3` | Toggle binarize |
 | `4` | Toggle rectify |
 | `q` | Toggle dewarp |
 | `w` | Cycle camera (next device) |
-| `e` | Toggle debug overlay (page quads, gutter, mask, mesh) |
+| `e` | Toggle debug overlay (page quads, gutter, scores, angles) |
 | `r` | Reset all options to defaults |
-| `z` | Toggle auto-focus lock / re-trigger focus (if camera supports it) |
-| `x` | Snapshot (raw frame; done) |
-| `c` | Toggle fullscreen |
-| arrow keys | Reserved for zoom and scroll (later, see roadmap) |
+| `x` | Snapshot (raw frame) |
+| arrow keys | Reserved for fine zoom and scroll (later) |
+| Ctrl-Cmd-F | Full screen (View menu; the window's green button also works) |
 
 Notes:
 - "Left" and "right" are in the **reader's** frame, i.e. after the 180° turn. In the raw camera image the reader's left page is on the image's right.
@@ -191,6 +192,8 @@ Each commit builds, runs, and is independently reviewable. Tests are added where
 - Cursor hiding when idle; README updated with controls and usage.
 
 ## Roadmap beyond the initial series
+
+- **Page zoom (done):** `f` / `c` step through the page at full width (stops overlap by a fifth, so no line is skipped; the number of stops follows from the window and page shapes; one stop means the page already fits). `a` / `s` / `d` / `z` return to the whole page. Auto holds still while scrolled. Fine zoom and scroll on the arrow keys is still open.
 
 - **Zoom and scroll (arrow keys):** an extra pan/zoom applied on top of the page-framing view transform from commit 6. Arrows are on the right of the keyboard, which the user accepts for this occasional use. Open design questions for when it is built: zoom around the page centre or the pointer-less "reading position"; whether panning is clamped to the selected page; whether zoom resets when the page target changes.
 - **Snapshot of the processed view** (the raw-frame snapshot on `x` is done).

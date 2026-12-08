@@ -27,6 +27,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     let analyzer = PageAnalyzer()
     let overlay = OverlayView(frame: .zero)
     let autoPage = AutoPageSelector()
+    /// Where the user has scrolled to within the page (nil = the whole page).
+    var zoom = PageZoom(stop: AppDelegate.argument(after: "--zoom").flatMap(PageZoom.parse))
+    /// The page `auto` last chose while the whole page was in view; held while scrolled.
+    var lastAutoPage: PageTarget = .both
     var overlayTimer: Timer?
     /// Set by `--input file`: a still image stands in for the camera.
     var stillFrame: CVPixelBuffer?
@@ -126,7 +130,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     func updateFraming() {
         let model = analyzer.model
         let page = effectivePage()
-        let region = Framing.region(for: model, target: page, rectify: settings.rectify, frameAspect: frameAspect())
+        let stops = zoomStopCount(model: model, page: page)
+        let region = Framing.region(for: model, target: page, rectify: settings.rectify, frameAspect: frameAspect(),
+                                    viewAspect: viewAspect(), zoomStop: zoom.stop(count: stops))
         renderer.targetRegion = settings.rotate180 ? region : region.turned180()
         // Binarize only the chosen page; the maps and gutter come from the analyzer.
         renderer.setMaps(model?.maps)
@@ -144,10 +150,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         return Double(CVPixelBufferGetWidth(f)) / Double(CVPixelBufferGetHeight(f))
     }
 
-    /// The page actually shown: the user's choice, or for `auto` the sharper page.
+    /// The window's width / height.
+    func viewAspect() -> Double {
+        let size = window.contentView?.bounds.size ?? CGSize(width: 16, height: 9)
+        return size.height > 0 ? Double(size.width / size.height) : 16.0 / 9
+    }
+
+    func zoomStopCount(model: PageModel?, page: PageTarget) -> Int {
+        Framing.zoomStopCount(for: model, target: page, rectify: settings.rectify,
+                              frameAspect: frameAspect(), viewAspect: viewAspect())
+    }
+
+    /// The page actually shown: the user's choice, or for `auto` the sharper page. While the
+    /// user is scrolled into a page, `auto` holds still so it cannot swap pages mid-read.
     func effectivePage() -> PageTarget {
         guard settings.pageTarget == .auto else { return settings.pageTarget }
-        return autoPage.resolve(analyzer.model, at: ProcessInfo.processInfo.systemUptime)
+        if zoom.stop != nil { return lastAutoPage }
+        lastAutoPage = autoPage.resolve(analyzer.model, at: ProcessInfo.processInfo.systemUptime)
+        return lastAutoPage
     }
 
     func showOverlay() {
@@ -165,16 +185,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     func perform(_ action: Action) {
+        // Choosing a page returns to the whole page.
+        if [.pageLeft, .pageBoth, .pageRight, .pageAuto].contains(action) { zoom.reset() }
         if let message = settings.apply(action) {
             toast(message)
             return
         }
         switch action {
+        case .zoomUp, .zoomDown:
+            let n = zoomStopCount(model: analyzer.model, page: effectivePage())
+            let message = action == .zoomUp ? zoom.up(count: n) : zoom.down(count: n)
+            toast(message ?? "Page fits the window")
         case .cycleCamera:
             camera.cycle()
             toast(camera.current?.localizedName ?? "No camera")
-        case .toggleFullscreen:
-            window.toggleFullScreen(nil)
         case .snapshot:
             guard let frame = camera.latestFrame() else { toast("No frame to save"); return }
             Snapshot.saveRaw(frame) { [weak self] result in
@@ -210,6 +234,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         appMenu.addItem(withTitle: "Quit Lens", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         appItem.submenu = appMenu
         mainMenu.addItem(appItem)
+
+        let viewItem = NSMenuItem()
+        let viewMenu = NSMenu(title: "View")
+        let fullScreen = NSMenuItem(title: "Enter Full Screen", action: #selector(NSWindow.toggleFullScreen(_:)), keyEquivalent: "f")
+        fullScreen.keyEquivalentModifierMask = [.command, .control]
+        viewMenu.addItem(fullScreen)
+        viewItem.submenu = viewMenu
+        mainMenu.addItem(viewItem)
 
         let cameraItem = NSMenuItem(title: "Camera", action: nil, keyEquivalent: "")
         cameraMenu.delegate = self
