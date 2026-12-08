@@ -73,7 +73,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                           backing: .buffered, defer: false)
         window.title = "Lens"
         window.contentView = view
-        window.center()
+        // Open maximized (filling the screen's usable area), not in full-screen mode.
+        if let screen = NSScreen.main { window.setFrame(screen.visibleFrame, display: true) }
+        else { window.center() }
         window.makeKeyAndOrderFront(nil)
         window.makeFirstResponder(view)
         applySettings()
