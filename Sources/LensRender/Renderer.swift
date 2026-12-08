@@ -8,6 +8,25 @@ final class Renderer: NSObject, MTKViewDelegate {
 
     var rotate180 = true
     var invert = false
+    var binarize = false
+    /// Flattened brightness (paper = 1) below which a pixel becomes ink.
+    var binarizeThreshold: Float = 0.78
+    /// Which part of the page region to binarize: nil = all of it, otherwise one page,
+    /// split along the gutter line (reader's frame, normalised).
+    var pageSide: (left: Bool, gutterTop: Point2, gutterBottom: Point2)?
+
+    /// Maps from the analyzer; uploaded only when they change.
+    func setMaps(_ maps: AnalysisMaps?) {
+        guard let maps = maps else { hasMaps = false; return }
+        hasMaps = true
+        guard maps.version != uploadedMapsVersion else { return }
+        uploadedMapsVersion = maps.version
+        mapsTexture.replace(region: MTLRegionMake2D(0, 0, AnalysisMaps.width, AnalysisMaps.height), mipmapLevel: 0,
+                            withBytes: maps.rgba, bytesPerRow: AnalysisMaps.width * 4)
+    }
+    private var hasMaps = false
+    private var uploadedMapsVersion = -1
+    private let mapsTexture: MTLTexture
 
     /// Where the view should be heading, in display coordinates (see `Region`). The shown
     /// region eases toward it each frame.
@@ -26,6 +45,12 @@ final class Renderer: NSObject, MTKViewDelegate {
         var rotate180: Float
         var invert: Float
         var region: SIMD4<Float>
+        var binarize: Float
+        var threshold: Float
+        var hasMaps: Float
+        var side: Float
+        var gutterA: SIMD2<Float>
+        var gutterB: SIMD2<Float>
     }
 
     private let device: MTLDevice
@@ -40,6 +65,10 @@ final class Renderer: NSObject, MTKViewDelegate {
         self.device = device
         self.queue = queue
         CVMetalTextureCacheCreate(nil, nil, device, nil, &textureCache)
+        let md = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba8Unorm, width: AnalysisMaps.width,
+                                                          height: AnalysisMaps.height, mipmapped: false)
+        guard let mt = device.makeTexture(descriptor: md) else { return nil }
+        mapsTexture = mt
 
         // Shaders are compiled from source at launch: the Metal toolchain is not installed.
         guard let library = try? device.makeLibrary(source: Shaders.source, options: nil) else {
@@ -96,11 +125,16 @@ final class Renderer: NSObject, MTKViewDelegate {
             ? SIMD2<Float>(1, viewAspect / imageAspect)
             : SIMD2<Float>(imageAspect / viewAspect, 1)
         var uniforms = Uniforms(scale: scale, rotate180: rotate180 ? 1 : 0, invert: invert ? 1 : 0,
-                                region: SIMD4<Float>(Float(r.minX), Float(r.minY), Float(r.maxX), Float(r.maxY)))
+                                region: SIMD4<Float>(Float(r.minX), Float(r.minY), Float(r.maxX), Float(r.maxY)),
+                                binarize: binarize ? 1 : 0, threshold: binarizeThreshold, hasMaps: hasMaps ? 1 : 0,
+                                side: pageSide.map { $0.left ? 1 : 2 } ?? 0,
+                                gutterA: pageSide.map { SIMD2<Float>(Float($0.gutterTop.x), Float($0.gutterTop.y)) } ?? .zero,
+                                gutterB: pageSide.map { SIMD2<Float>(Float($0.gutterBottom.x), Float($0.gutterBottom.y)) } ?? .zero)
         enc.setRenderPipelineState(pipeline)
         enc.setVertexBytes(&uniforms, length: MemoryLayout<Uniforms>.size, index: 0)
         enc.setFragmentBytes(&uniforms, length: MemoryLayout<Uniforms>.size, index: 0)
         enc.setFragmentTexture(tex, index: 0)
+        enc.setFragmentTexture(mapsTexture, index: 1)
         enc.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4)
     }
 

@@ -35,6 +35,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         // `--page left|right|both|auto` overrides the saved choice for this run (testing aid).
         if let name = AppDelegate.argument(after: "--page"), let t = PageTarget(rawValue: name) { s.pageTarget = t }
         if CommandLine.arguments.contains("--overlay") { s.debugOverlay = true }
+        if CommandLine.arguments.contains("--binarize") { s.binarize = true }
         return s
     }() {
         didSet {
@@ -121,8 +122,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     /// Points the view at the page chosen by the user (the renderer eases toward it).
     func updateFraming() {
-        let region = Framing.region(for: analyzer.model, target: effectivePage())
+        let model = analyzer.model
+        let page = effectivePage()
+        let region = Framing.region(for: model, target: page)
         renderer.targetRegion = settings.rotate180 ? region : region.turned180()
+        // Binarize only the chosen page; the maps and gutter come from the analyzer.
+        renderer.setMaps(model?.maps)
+        if let g = model?.gutter, page == .left || page == .right {
+            renderer.pageSide = (page == .left, g.top, g.bottom)
+        } else {
+            renderer.pageSide = nil
+        }
+        if let t = Self.argument(after: "--threshold").flatMap(Float.init) { renderer.binarizeThreshold = t }
     }
 
     /// The page actually shown: the user's choice, or for `auto` the sharper page.
@@ -140,6 +151,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     func applySettings() {
         renderer.rotate180 = settings.rotate180
         renderer.invert = settings.invert
+        renderer.binarize = settings.binarize
         overlay.rotated180 = settings.rotate180
         overlay.isHidden = !settings.debugOverlay
     }

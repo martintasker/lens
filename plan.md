@@ -1,6 +1,6 @@
 # Lens: Initial Implementation Plan
 
-Status: commits 1-6 are done (skeleton, camera, rotate/invert/keys, raw snapshot on `x`, app icon, maximized window, page analysis, spread geometry, page selection and framing). Commit 7 (focus and Auto) is done too; from commit 8 on is still a plan.
+Status: commits 1-6 are done (skeleton, camera, rotate/invert/keys, raw snapshot on `x`, app icon, maximized window, page analysis, spread geometry, page selection and framing). Commits 7 (focus and Auto) and 8 (binarize) are done too; from commit 9 on is still a plan.
 
 Deviations from the plan so far (details in the commit messages):
 - **Detector:** Vision's document segmentation is not used. On open spreads it returned skewed or degenerate quads, so the primary detector is a saturation-based paper mask (cream page vs tan desk and skin) -> largest component -> convex hull -> max-area quad. All in pure Swift, unit-checked.
@@ -151,7 +151,9 @@ Each commit builds, runs, and is independently reviewable. Tests are added where
 - `auto` selects the sharper page with hysteresis (needs to be sharper by a margin, for a short time) to avoid flipping.
 - **Done when:** mask follows the in-focus page and excludes desk, hands and the loose papers; `f` follows the sharper page.
 
-### 8. Binarize
+### 8. Binarize [done]
+- Built as: the analyzer publishes a 160x90 RGBA map in the reader's frame (R page mask with holes filled, G local paper level from the 85th percentile of 8-px blocks, B photo-likeness). The shader divides brightness by the paper level and thresholds (default 0.78, narrow smoothstep); outside the selected page is mid-grey; photo-like blocks keep flattened greyscale. Photo detection needs mid-tones against the *surrounding* paper plus texture (smooth shadow is not a photo). Not yet verified on a real photo page: none in the samples.
+- Original plan text:
 - Shader pipeline: illumination flattening (divide by a heavily blurred background estimate), then a local adaptive threshold (Sauvola-style), applied inside the selected page's mask; outside the page rendered mid-grey.
 - **Images and maths:** hard black/white only in text-like regions. Tiles classified as image (smooth tonal areas, low edge-density-to-area) stay flattened greyscale. The samples already include figures (raw3-raw5), though no maths-heavy page yet.
 - Key `3`.

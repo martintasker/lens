@@ -69,6 +69,13 @@ for path in args.dropFirst(2) {
             print("\(name): focus L \(String(format: "%.2f", r.focusLeft ?? -1)) R \(String(format: "%.2f", r.focusRight ?? -1))")
             print("\(name): gutter strength \(String(format: "%.3f", g.strength))")
         } else { print("\(name): no gutter") }
+        if let m = r.maps {
+            var onPage = 0, photo = 0
+            for i in 0..<AnalysisMaps.width * AnalysisMaps.height where m.rgba[i * 4] > 128 {
+                onPage += 1; if m.rgba[i * 4 + 2] > 128 { photo += 1 }
+            }
+            print("\(name): photo-like \(String(format: "%.1f", 100 * Double(photo) / Double(max(1, onPage))))% of page")
+        }
         print("\(name): area \(String(format: "%.2f", r.areaFraction)) conf \(String(format: "%.2f", r.confidence))")
     } else { print("\(name): no page") }
     print("\(name): mask covers \(String(format: "%.2f", Double(mask.count) / Double(frame.width * frame.height)))")

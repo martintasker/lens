@@ -145,3 +145,25 @@ struct BinaryMask {
         return pts
     }
 }
+
+extension BinaryMask {
+    /// Fills background cells that are not connected to the border (holes inside the
+    /// region, such as a coloured photo on a page).
+    func filledHoles() -> BinaryMask {
+        var outside = [UInt8](repeating: 0, count: width * height)
+        var stack: [Int] = []
+        func seed(_ i: Int) { if cells[i] == 0 && outside[i] == 0 { outside[i] = 1; stack.append(i) } }
+        for x in 0..<width { seed(x); seed((height - 1) * width + x) }
+        for y in 0..<height { seed(y * width); seed(y * width + width - 1) }
+        while let i = stack.popLast() {
+            let x = i % width, y = i / width
+            if x > 0 { seed(i - 1) }
+            if x < width - 1 { seed(i + 1) }
+            if y > 0 { seed(i - width) }
+            if y < height - 1 { seed(i + width) }
+        }
+        var out = self
+        for i in 0..<width * height where cells[i] == 0 && outside[i] == 0 { out.cells[i] = 1 }
+        return out
+    }
+}

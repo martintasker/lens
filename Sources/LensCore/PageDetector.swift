@@ -65,6 +65,8 @@ struct SpreadResult {
     /// The reader's left and right pages (only when a gutter was found).
     var left: Quad?
     var right: Quad?
+    /// Maps for binarising (page mask, paper level, photo-likeness).
+    var maps: AnalysisMaps?
     /// Sharpness of each page (see `focusScore`), when the spread was split.
     var focusLeft: Double?
     var focusRight: Double?
@@ -116,8 +118,10 @@ extension PageDetector {
             focusLeft = focusScore(luma: lumaFull, width: image.width, height: image.height, quad: l)
             focusRight = focusScore(luma: lumaFull, width: image.width, height: image.height, quad: r)
         }
+        // Trim the mask a little: the shadowed underside of the page block is not paper to read.
+        let maps = PageMapBuilder.build(image: image, pageMask: region.filledHoles().eroded(1))
         return SpreadResult(hull: hull, spread: quad, areaFraction: Double(area) / total, gutter: gutter, left: left, right: right,
-                            focusLeft: focusLeft, focusRight: focusRight,
+                            maps: maps, focusLeft: focusLeft, focusRight: focusRight,
                             confidence: confidence, aspect: Double(image.width) / Double(image.height))
     }
 }

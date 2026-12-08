@@ -11,6 +11,8 @@ struct PageModel {
     /// Sharpness of each page (smoothed), when the spread was split.
     var focusLeft: Double?
     var focusRight: Double?
+    /// Maps for binarising, smoothed over time.
+    var maps: AnalysisMaps?
     var confidence: Double
     var aspect: Double
 
@@ -33,6 +35,7 @@ struct PageModel {
             r.gutter = g.lerp(to: mg, t); r.left = l.lerp(to: ml, t); r.right = rr.lerp(to: mr, t)
         }
         // Sharpness is noisy frame to frame; average it more heavily than the geometry.
+        if let a = maps, let b = m.maps { r.maps = a.blended(toward: b, 0.5) }
         if let a = focusLeft, let b = m.focusLeft { r.focusLeft = a + (b - a) * 0.3 }
         if let a = focusRight, let b = m.focusRight { r.focusRight = a + (b - a) * 0.3 }
         return r
@@ -60,13 +63,21 @@ final class PageTracker {
     private var candidateCount = 0
 
     /// Feed one analysis result (nil = nothing found) taken at `time` seconds.
+    private var version = 0
+
     @discardableResult
     func update(_ result: SpreadResult?, at time: Double) -> PageModel? {
+        let m = step(result, at: time)
+        if var mm = m, mm.maps != nil { version += 1; mm.maps?.version = version; model = mm; return mm }
+        return m
+    }
+
+    private func step(_ result: SpreadResult?, at time: Double) -> PageModel? {
         guard let r = result, r.confidence >= minConfidence else {
             return expireIfStale(at: time)
         }
         let measured = PageModel(spread: r.spread, hull: r.hull, gutter: r.gutter, left: r.left, right: r.right,
-                                 focusLeft: r.focusLeft, focusRight: r.focusRight, confidence: r.confidence, aspect: r.aspect)
+                                 focusLeft: r.focusLeft, focusRight: r.focusRight, maps: r.maps, confidence: r.confidence, aspect: r.aspect)
 
         guard let current = model else {
             model = measured; lastAccepted = time; resetCandidate()

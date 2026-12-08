@@ -109,6 +109,52 @@ let dimScore = PageDetector.focusScore(luma: textPatch(blurRadius: 0, brightness
 check(sharpScore > blurScore * 1.5, "sharp text scores clearly above blurred text")
 check(abs(sharpScore - dimScore) < 0.05 * sharpScore, "focus score ignores overall brightness")
 
+// Hole filling and analysis maps
+var ring = BinaryMask(width: 9, height: 9)
+for y in 2...6 { for x in 2...6 { ring[x, y] = 1 } }
+ring[4, 4] = 0
+check(ring.filledHoles()[4, 4] == 1, "interior hole is filled")
+var openC = ring; openC[2, 4] = 0; openC[3, 4] = 0
+check(openC.filledHoles()[4, 4] == 0, "a hole open to the outside is not filled")
+
+// A page lit unevenly (bright on the left, dim on the right) with text and a photo-like patch
+func litPage() -> RGBAImage {
+    var img = RGBAImage(width: 320, height: 180, fill: (214, 186, 148))
+    for y in 20..<160 { for x in 40..<280 {
+        let g = 1.0 - 0.45 * Double(x - 40) / 240.0            // paper brightness 1.0 ... 0.55
+        let c = UInt8(235 * g)
+        img.fillRect(x0: x, y0: y, x1: x + 1, y1: y + 1, color: (c, UInt8(Double(c) * 0.98), UInt8(Double(c) * 0.94)))
+    } }
+    var y = 28
+    while y < 80 { img.fillRect(x0: 52, y0: y, x1: 268, y1: y + 2, color: (45, 44, 42)); y += 7 }
+    // photo-like patch: smooth mid-tone gradient with noise
+    var seed: UInt32 = 7
+    for y in 96..<150 { for x in 120..<220 {
+        seed = seed &* 1664525 &+ 1013904223
+        let v = UInt8(30 + Int((seed >> 24) % 80))
+        img.fillRect(x0: x, y0: y, x1: x + 1, y1: y + 1, color: (v, v, v))
+    } }
+    return img
+}
+let lit = litPage()
+let litMask = PageDetector.paperMask(lit).largestComponent().mask.filledHoles()
+let maps = PageMapBuilder.build(image: lit, pageMask: litMask)
+func texel(_ m: AnalysisMaps, _ nx: Double, _ ny: Double, _ c: Int) -> Int {
+    let x = Int(nx * Double(AnalysisMaps.width - 1)), y = Int(ny * Double(AnalysisMaps.height - 1))
+    return Int(m.rgba[(y * AnalysisMaps.width + x) * 4 + c])
+}
+check(texel(maps, 0.5, 0.5, 0) > 200, "page mask is on over the page")
+check(texel(maps, 0.05, 0.5, 0) < 30 && texel(maps, 0.95, 0.5, 0) < 30, "page mask is off over the desk")
+let leftPaper = texel(maps, 0.2, 0.15, 1), rightPaper = texel(maps, 0.8, 0.15, 1)
+check(leftPaper > rightPaper + 40, "paper level follows the uneven light (\(leftPaper) vs \(rightPaper))")
+check(texel(maps, 0.5, 0.75, 2) > 150, "photo-like patch is flagged")
+check(texel(maps, 0.3, 0.15, 2) < 30, "text is not flagged as a photo")
+// Smooth shadowed paper is mid-tone against its surroundings but is not a photo
+var shadowed = lit
+shadowed.fillRect(x0: 120, y0: 96, x1: 220, y1: 150, color: (100, 98, 94))
+let shadowMaps = PageMapBuilder.build(image: shadowed, pageMask: litMask)
+check(texel(shadowMaps, 0.5, 0.75, 2) < 30, "smooth shadow is not flagged as a photo")
+
 // Auto page selection
 func focusModel(_ l: Double, _ r: Double) -> PageModel {
     var m = model(left: lq, right: rq); m.focusLeft = l; m.focusRight = r; return m
@@ -201,7 +247,7 @@ check(PageDetector.detectSpread(scene(page: (60, 20, 260, 160)))?.gutter == nil,
 // Tracker
 func result(_ shift: Double, conf: Double = 1) -> SpreadResult {
     let q = Quad(Point2(0.2 + shift, 0.1), Point2(0.8 + shift, 0.1), Point2(0.8 + shift, 0.9), Point2(0.2 + shift, 0.9))
-    return SpreadResult(hull: q.corners, spread: q, areaFraction: 0.5, gutter: nil, left: nil, right: nil, focusLeft: nil, focusRight: nil, confidence: conf, aspect: 16.0 / 9)
+    return SpreadResult(hull: q.corners, spread: q, areaFraction: 0.5, gutter: nil, left: nil, right: nil, maps: nil, focusLeft: nil, focusRight: nil, confidence: conf, aspect: 16.0 / 9)
 }
 let tracker = PageTracker()
 check(tracker.update(nil, at: 0) == nil, "no model before any detection")
