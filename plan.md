@@ -1,6 +1,7 @@
 # Lens: Initial Implementation Plan
 
-Status: draft for review. Nothing below is implemented yet.
+Status: commits 1-3 (skeleton, camera, rotate/invert/keys), 3b (raw snapshot on `x`) and the app icon are done.
+Everything from commit 4 on is still a plan. Revised after the first raw samples and the page-selection requirement (see "Page selection").
 
 ## Decisions carried over
 
@@ -13,28 +14,32 @@ Status: draft for review. Nothing below is implemented yet.
 ## Keyboard controls
 
 The right hand is on the book, so all controls are single left-hand keys, no modifiers, drawn from `1-4`, `q-r`, `a-f`, `z-c`.
+The **home row (`a s d f`) is reserved for page selection**, the control used most often. Everything else is set-and-forget.
 
 | Key | Action |
 |---|---|
+| `a` | **Page: Left** (reader's left page) |
+| `s` | **Page: Both** (whole spread, no cropping) |
+| `d` | **Page: Right** (reader's right page) |
+| `f` | **Page: Auto** (follow whichever page is most in focus) |
 | `1` | Toggle rotate 180° (neutral mode on/off) |
 | `2` | Toggle invert colours |
 | `3` | Toggle binarize |
 | `4` | Toggle rectify |
 | `q` | Toggle dewarp |
 | `w` | Cycle camera (next device) |
-| `e` | Toggle debug overlay (page mask, quad, mesh) |
+| `e` | Toggle debug overlay (page quads, gutter, mask, mesh) |
 | `r` | Reset all options to defaults |
-| `a` | Rectify: nudge angle −5° (manual trim) |
-| `s` | Rectify: nudge angle +5° (manual trim) |
-| `d` | Binarize: threshold more aggressive (darker) |
-| `f` | Binarize: threshold less aggressive (lighter) |
 | `z` | Toggle auto-focus lock / re-trigger focus (if camera supports it) |
-| `x` | Reserved: snapshot (later) |
+| `x` | Snapshot (raw frame; done) |
 | `c` | Toggle fullscreen |
+| arrow keys | Reserved for zoom and scroll (later, see roadmap) |
 
 Notes:
-- Keys are handled in one `KeyBindings` table so the mapping is a single file to edit. Letters are matched by physical key position (key code), so they do not move if the keyboard layout changes.
-- A small transient on-screen label shows the new state after each keypress (e.g. "Binarize: on"), since the user's attention is on the book.
+- "Left" and "right" are in the **reader's** frame, i.e. after the 180° turn. In the raw camera image the reader's left page is on the image's right.
+- The manual rectify-trim and binarize-threshold keys from the first draft are dropped: they were tuning aids, not primary controls, and the home row is now taken. They can return as a debug-overlay feature or config values.
+- Keys are handled in one `KeyBindings` table so the mapping is a single file to edit. Letters are matched by physical key position, so they do not move if the keyboard layout changes.
+- A small transient on-screen label shows the new state after each keypress (e.g. "Page: Left").
 - The camera picker is `w` (cycle) plus a menu bar item listing all cameras for direct selection.
 
 ## Project layout
@@ -63,6 +68,28 @@ Tests/
   LensCoreTests/
 ```
 
+## Page selection (new primary feature)
+
+Typical frame (see the raw samples): a two-page spread, one page awkwardly curved and the other fairly flat, sometimes the other way round. The reader wants to look at **one** page at a time, filling the window, even when that page is not entirely in view.
+
+Modes (`Settings.pageTarget`): `left`, `both`, `right`, `auto`. Default `auto`.
+
+- **Both:** the whole spread, as in the original requirements (rectify/dewarp apply to the spread).
+- **Left / Right:** the selected page's region fills the window, in its own right-way-up, rectified and dewarped geometry. Switching animates smoothly (~200 ms ease) between regions so the change is not jarring.
+- **Auto:** the page most in focus (the original requirement), with hysteresis so it does not flip on small focus changes. Needs the focus map (commit 7); until then it behaves as Both.
+- **Partly visible page:** if the selected page is cut off by the frame edge, its quad is completed from the visible edges, the gutter and the page aspect ratio learned while the whole page was visible. If nothing can be inferred, fall back to the visible part.
+- **Single-page cases** (cover, last page, title page): no gutter found, so Left/Right/Both all show the one visible page.
+- Everything downstream (binarize mask, rectify angle, dewarp mesh) is computed for the **selected** page region, not the spread. This is why selection comes before them in the commit order.
+- Analysis runs in the reader's orientation (frame turned 180° first), so left/right and text direction need no special-casing.
+
+## Page-turn robustness (new requirement)
+
+During a turn the frame contains hands, a lifted and curling leaf, motion blur and shifting quads. These states must not reach the display as flicker or wild warps. Principle: **hold the last good page model through chaos, resume after calm.**
+
+- Cheap gating from the start (commit 4): jump rejection and hysteresis on the quad.
+- Dedicated handling (commit 9): frame-difference energy, quad confidence drop, and hand overlap (Vision hand-pose detection) mark a frame "unstable". The last good `PageModel` stays in force until the scene has been stable for a short time (~0.3 s). The live video keeps showing under the held transform.
+- Needs sample frames of turns; see Questions.
+
 ## Commit series
 
 Each commit builds, runs, and is independently reviewable. Tests are added where logic is non-visual.
@@ -86,74 +113,100 @@ Each commit builds, runs, and is independently reviewable. Tests are added where
 - `Settings` + `KeyBindings`: keys `1`, `2`, `r`, `c`; on-screen state labels.
 - **Done when:** `1` flips the image, `2` inverts it, at full frame rate.
 
-### 4. Page analysis: quad detection (async)
-- `PageAnalyzer`: runs on a background queue on a downscaled copy (~640 px wide), at a throttled rate (~10 Hz), always dropping stale frames.
-- First detector: Vision `VNDetectDocumentSegmentationRequest` (native, gives a page quad). Fall back to `VNDetectRectanglesRequest` if it proves unreliable on open books.
-- Produces `PageModel { quad, confidence, timestamp }`. Temporal smoothing (exponential filter on corners with jump rejection) so it does not flicker.
-- Debug overlay (`e`) draws the quad over the live image.
-- **Done when:** with a book open, the overlay quad tracks the page stably; unit tests cover the smoothing filter and the geometry helpers.
-- **Review point:** this is the main risk to the plan. If Vision does not handle a curved open-book page acceptably, the focus-weighted hybrid mask (commit 5) is promoted from refinement to primary.
+### 4. Page analysis: spread/page quad detection (async)
+- `PageAnalyzer`: runs on a background queue on a downscaled copy (~640 px wide) already turned to the reader's orientation, throttled to ~10 Hz, always dropping stale frames.
+- First detector: Vision `VNDetectDocumentSegmentationRequest`, with `VNDetectRectanglesRequest` as fallback. Note the desk in the samples is light tan, so page/desk contrast is modest; this is a real test of Vision.
+- Produces `PageModel { quad, confidence, timestamp }`. Temporal smoothing (exponential filter on corners) with jump rejection, so single bad frames are ignored.
+- **Image-file input** (`./build.sh run --input samples/raw3.png`): feeds a still through the same pipeline, so detection can be tuned repeatably against the raw samples without the camera.
+- Debug overlay (`e`) draws the quad.
+- **Done when:** on the six raw samples the quad covers the spread (or the visible page) stably; unit checks cover the smoothing filter and geometry helpers.
+- **Review point:** if Vision cannot cope, the focus/brightness hybrid mask (commit 7) is promoted to primary.
 
-### 5. Focus-weighted page mask
-- Compute a per-tile sharpness map (Laplacian variance, via Metal Performance Shaders or Accelerate) on the downscaled frame.
-- Combine with brightness and the commit-4 quad into a soft **page mask**, favouring the sharpest connected region (handles "page most in focus", ignores the other half of the book and the desk).
-- Mask is a texture usable by shaders; debug overlay can show it.
-- **Done when:** the mask follows the in-focus page and excludes the desk, hands and the out-of-focus facing page.
+### 5. Spread geometry: gutter and per-page quads
+- Find the spine/gutter within the spread (the dark crease where the two page blocks meet; roughly vertical in reader's frame, but allow tilt) and split the spread into left and right page regions.
+- Each page gets its own quad, which may extend beyond the frame; confidence per page.
+- Learn and remember the page aspect ratio while a whole page is visible, for completing cut-off pages.
+- Handle single-page frames (cover, no gutter): one page, reported as both left and right.
+- Debug overlay shows gutter and both quads.
+- **Done when:** on the samples both pages are found and labelled correctly, including the thick page-block edge not being mistaken for page.
+- **Review point:** curl at the gutter makes this the second-riskiest step; the left page in the samples is the hard case.
 
-### 6. Binarize
-- Shader pipeline: illumination flattening (divide by heavily blurred background estimate), then local adaptive threshold (Sauvola-style).
-- **Images and maths:** apply a pure two-level threshold only on text-like regions; in regions classified as image (low edge-density-to-area, large smooth tonal areas), fall back to flattened greyscale rather than hard black/white. Region classification is coarse (tile-based) and runs in the analyzer. Mask-outside-page rendered mid-grey.
-- Keys `3`, `d`, `f`.
-- **Done when:** text pages binarize cleanly under uneven lighting; a photo on a page remains recognisable rather than turning to blobs.
-- **Review point:** the image-vs-text heuristic is the part most likely to need tuning on real pages.
+### 6. Page selection and framing (keys a / s / d / f)
+- `Settings.pageTarget` (`left`, `both`, `right`, `auto`), persisted; the four home-row keys; toast "Page: Left" etc. `KeyBindings` table updated, the old trim/threshold keys removed.
+- Renderer takes a **view transform** (source region of interest to window) and eases between regions. First version is a plain crop/zoom of the selected page's quad bounding box (rotation and dewarp come later), aspect-fit with margins.
+- Partial-page completion as described above.
+- Auto behaves as Both until commit 7.
+- **Done when:** on a live spread, `a`/`d` fill the window with that page and `s` shows both, smoothly, with no jitter.
+- This commit also creates the **view-transform stage that zoom and scroll will later use** (see roadmap).
 
-### 7. Rectify
-- Estimate dominant text-line angle from the page area using Vision `VNDetectTextRectanglesRequest` (or a projection-profile search on the flattened image); estimate page-edge angle from the quad.
-- Combine: text angle when enough text is detected, otherwise edge angle.
-- Final rotation = 180° neutral + correction, clamped to 130–230° total. Low-pass filtered with hysteresis so the image does not jitter, and a manual trim from `a` / `s`.
-- Rotation applied in the existing shader; the rotation is about the page centre, fitted to the window.
+### 7. Focus-weighted page mask (and Auto mode)
+- Per-tile sharpness map (Laplacian variance, via Accelerate or Metal Performance Shaders) on the downscaled frame, combined with brightness and the page quads into a soft **page mask** texture.
+- `auto` selects the sharper page with hysteresis (needs to be sharper by a margin, for a short time) to avoid flipping.
+- **Done when:** mask follows the in-focus page and excludes desk, hands and the loose papers; `f` follows the sharper page.
+
+### 8. Binarize
+- Shader pipeline: illumination flattening (divide by a heavily blurred background estimate), then a local adaptive threshold (Sauvola-style), applied inside the selected page's mask; outside the page rendered mid-grey.
+- **Images and maths:** hard black/white only in text-like regions. Tiles classified as image (smooth tonal areas, low edge-density-to-area) stay flattened greyscale. The samples already include figures (raw3-raw5), though no maths-heavy page yet.
+- Key `3`.
+- **Done when:** text pages binarize cleanly under uneven lighting; a figure remains recognisable rather than turning to blobs.
+- **Review point:** the image-vs-text heuristic will need tuning on real pages.
+
+### 9. Page-turn robustness
+- Instability detector (frame-difference energy, quad confidence, quad jump, hand overlap via Vision hand pose) with hold-last-good-model and a calm period before resuming (see "Page-turn robustness").
+- Debug overlay shows stable/held state.
+- **Done when:** replaying recorded turns, the display neither flickers nor jumps wildly, and it re-locks to the new spread within about half a second of the page settling.
+- Requires turn sample frames (or a short clip) to tune; see Questions.
+
+### 10. Rectify
+- Dominant text-line angle from the selected page (Vision `VNDetectTextRectanglesRequest`, or a projection-profile search on the flattened image), and page-edge angle from the page quad; text angle when enough text is detected, otherwise edge angle.
+- Final rotation = 180° neutral + correction, clamped to 130-230° total, low-pass filtered with hysteresis.
 - Key `4`.
 - **Done when:** a page rotated on the desk is brought upright within a few degrees, smoothly.
 
-### 8. Dewarp, stage 1: perspective
-- Compute a homography from the smoothed quad to an upright rectangle; render with it in the shader. Gives a flat-looking rectangle for the perspective component only.
-- Output aspect ratio estimated from the quad (with a sane default of A5-ish book page).
+### 11. Dewarp, stage 1: perspective
+- Homography from the selected page's quad to an upright rectangle, rendered in the shader. Output aspect from the learned page aspect ratio.
 - Key `q`.
-- **Done when:** a page photographed at an angle appears as a rectangle; tests cover homography maths.
+- **Done when:** a page photographed at an angle appears as a rectangle; unit checks cover the homography maths.
 
-### 9. Dewarp, stage 2: cylindrical curl
-- Fit a curve to the page's top and bottom boundaries within the quad (e.g. polyline from edge detection along the boundary, smoothed quadratic or cubic fit).
-- Build a coarse mesh (e.g. 24 × 32) mapping output page coordinates to source coordinates under the cylindrical model; render as a Metal vertex mesh (mesh warp is cheap on the GPU).
-- Mesh updates are smoothed over time; falls back to stage-1 homography if the fit confidence is low.
-- **Done when:** a visibly curved page is flattened without obvious distortion of straight text lines; debug overlay shows the mesh.
-- **Review point:** if a pure cylinder is insufficient, stage 3 (text-line mesh refinement) becomes a follow-up commit rather than part of this series.
+### 12. Dewarp, stage 2: cylindrical curl
+- Fit a curve to the page's top and bottom boundaries, build a coarse mesh (e.g. 24 x 32) under a cylindrical model, render as a Metal vertex mesh; mesh updates smoothed over time; falls back to stage 1 on low confidence.
+- The curved left page next to the gutter is the main test case.
+- **Done when:** a visibly curved page is flattened without obvious distortion of straight text lines; overlay shows the mesh.
+- **Review point:** if a pure cylinder is insufficient, a text-line mesh refinement becomes a follow-up commit.
 
-### 10. Performance, settings, polish
-- Profile with Instruments; ensure analysis never blocks the render loop; verify a stable frame rate with all effects enabled.
-- Persist all settings. Handle camera permission denied, no camera, and camera lost with clear on-screen messages.
-- Window/fullscreen behaviour (`c`), cursor hiding when idle.
-- **Done when:** all effects on at a steady frame rate on the target Mac; README updated with controls and usage.
+### 13. Performance, settings, polish
+- Profile with Instruments; analysis never blocks the render loop; stable frame rate with all effects on.
+- Camera permission denied, no camera, camera lost: clear on-screen messages.
+- Cursor hiding when idle; README updated with controls and usage.
+
+## Roadmap beyond the initial series
+
+- **Zoom and scroll (arrow keys):** an extra pan/zoom applied on top of the page-framing view transform from commit 6. Arrows are on the right of the keyboard, which the user accepts for this occasional use. Open design questions for when it is built: zoom around the page centre or the pointer-less "reading position"; whether panning is clamped to the selected page; whether zoom resets when the page target changes.
+- **Snapshot of the processed view** (the raw-frame snapshot on `x` is done).
+- **Video recording** of raw frames for tuning, if stills prove insufficient.
+- **Text-line mesh dewarp** or a Core ML model, if the cylindrical model is not good enough.
 
 ## Designed-in extension points
 
-- **Snapshot (later):** the renderer draws into an offscreen texture and then to the screen. Snapshot reads back that processed texture and writes a PNG/PDF (key `x` already reserved). No pipeline change needed.
+- **Processed-view snapshot (later):** the renderer draws into an offscreen texture and then to the screen; a snapshot reads that back. Raw-frame snapshot (`x`) is already done.
+- **Zoom/scroll:** a view-transform stage (introduced in commit 6) sits between page framing and the screen; arrow keys just edit its pan/zoom.
 - **Higher-quality dewarp / ML:** the dewarp stage takes a `Mesh` in and renders it; a different mesh producer (text-line based, or a Core ML model) can replace the cylindrical fit without touching the renderer.
 - **Detector swap:** `PageAnalyzer` exposes only `PageModel`, so Vision can be replaced or supplemented (commit 5 already does this) without affecting rendering.
 
 ## Testing approach
 
 - Unit tests (`LensCoreTests`) for geometry, smoothing filters, angle clamping, key binding table and settings round-trip.
-- Visual verification for the rest, using a recorded sample clip so analysis and rendering can be exercised without the camera. I will add a small "play from file" input in commit 4 for this, which is also useful for tuning thresholds repeatably.
+- Visual verification for the rest, using the raw sample frames in `samples/` (git-ignored), fed through an image-file input added in commit 4, so analysis and rendering can be exercised without the camera and thresholds tuned repeatably.
 
 ## Risks and open items
 
-1. **Page detection on a curved open book** (commit 4/5): the biggest unknown; the hybrid mask is the planned mitigation.
-2. **Image/maths handling in binarize** (commit 6): heuristic needs real examples to tune. Having a few sample pages (maths-heavy, photo-heavy) would help.
+1. **Page detection on a curved open book** (commits 4-5): the biggest unknown; the light desk gives modest contrast. The hybrid mask is the planned mitigation. Finding the gutter on the curled page is the second-riskiest step.
+2. **Image/maths handling in binarize** (commit 8): heuristic needs real examples to tune. Having a few sample pages (maths-heavy, photo-heavy) would help.
 3. **Camera focus:** webcams with fixed focus will limit the "most in focus" logic; manual-focus support depends on the device. `z` is a best-effort control.
 4. **App bundle:** camera permission needs a bundle with an Info.plist; commit 2 adds a small build script for this, so `swift run` alone may not grant camera access.
 
 ## Questions for review
 
-- Are the key assignments above acceptable, or do you want different groupings (e.g. keep `r` for something other than reset)?
-- Is it OK to skip OpenCV entirely unless a step proves impossible natively?
-- Can you supply a short sample recording or a few photos of typical pages (text, maths, images) for tuning?
+- Is the home-row layout right (`a` Left, `s` Both, `d` Right, `f` Auto), and is it OK to drop the manual trim/threshold keys?
+- For page-turn tuning I would like a few raw frames of: a page mid-turn (hand lifting, leaf curling), a hand covering part of a page, the moment just after a turn while still settling, and ideally a short clip.
+- Also useful: a spread where the right page is the curved one (the mirror of the current samples), a page partly out of frame, and a maths-heavy page.
