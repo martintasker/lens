@@ -26,4 +26,11 @@ check(Set(KeyBindings.table.keys).isSubset(of: allowed), "bindings use only allo
 check(Set(KeyBindings.table.values).count == KeyBindings.table.count, "no action bound twice")
 check(Set(KeyBindings.table.values) == Set(Action.allCases), "every action has a key")
 
+// Snapshot file names
+let utc = TimeZone(identifier: "UTC")!
+check(snapshotFilename(for: Date(timeIntervalSince1970: 0), timeZone: utc) == "lens-1970-01-01-000000-000.png",
+      "snapshot filename format")
+check(snapshotFilename(for: Date(timeIntervalSince1970: 0.5), timeZone: utc) != snapshotFilename(for: Date(timeIntervalSince1970: 0), timeZone: utc),
+      "snapshot names differ within a second")
+
 if failures == 0 { print("all checks passed") } else { exit(1) }

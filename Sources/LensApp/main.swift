@@ -102,6 +102,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             toast(camera.current?.localizedName ?? "No camera")
         case .toggleFullscreen:
             window.toggleFullScreen(nil)
+        case .snapshot:
+            guard let frame = camera.latestFrame() else { toast("No frame to save"); return }
+            Snapshot.saveRaw(frame) { [weak self] result in
+                switch result {
+                case .success(let url): self?.toast("Saved raw frame: \(url.lastPathComponent)")
+                case .failure(let error): self?.toast("Snapshot failed: \(error.localizedDescription)")
+                }
+            }
         default:
             break  // not implemented yet
         }
