@@ -74,10 +74,43 @@ if let f = found {
 }
 check(PageDetector.detectSpread(RGBAImage(width: 320, height: 180, fill: (214, 186, 148))) == nil, "bare desk has no page")
 
+// Gutter and page split: two cream pages with a darker crease down the middle
+func spreadScene(gutterX: Int, tilt: Double = 0) -> RGBAImage {
+    var img = RGBAImage(width: 320, height: 180, fill: (214, 186, 148))
+    img.fillRect(x0: 40, y0: 20, x1: 280, y1: 160, color: (236, 232, 222))
+    for y in 20..<160 {
+        let cx = gutterX + Int(tilt * Double(y - 90))
+        img.fillRect(x0: cx - 4, y0: y, x1: cx + 5, y1: y + 1, color: (172, 171, 168))
+        img.fillRect(x0: cx - 1, y0: y, x1: cx + 2, y1: y + 1, color: (132, 131, 128))
+    }
+    var y = 28
+    while y < 150 {
+        img.fillRect(x0: 52, y0: y, x1: gutterX - 22, y1: y + 2, color: (40, 40, 40))
+        img.fillRect(x0: gutterX + 22, y0: y, x1: 268, y1: y + 2, color: (40, 40, 40))
+        y += 7
+    }
+    return img
+}
+if let sp = PageDetector.detectSpread(spreadScene(gutterX: 150)) {
+    check(sp.gutter != nil, "finds the crease")
+    if let g = sp.gutter {
+        check(abs(g.top.x * 320 - 150) < 4 && abs(g.bottom.x * 320 - 150) < 4, "crease position")
+    }
+    check(sp.left != nil && sp.right != nil, "splits into two pages")
+    if let l = sp.left, let r = sp.right {
+        check(l.centre.x < 150.0 / 320 && r.centre.x > 150.0 / 320, "left page is on the left")
+        check(abs(l.area - r.area) < 0.2 * sp.spread.area, "split pages cover the spread between them")
+    }
+} else { check(false, "finds the synthetic spread") }
+if let tilted = PageDetector.detectSpread(spreadScene(gutterX: 160, tilt: 0.12)), let g = tilted.gutter {
+    check(g.bottom.x > g.top.x, "tilted crease leans the right way")
+} else { check(false, "finds a tilted crease") }
+check(PageDetector.detectSpread(scene(page: (60, 20, 260, 160)))?.gutter == nil, "plain page has no crease")
+
 // Tracker
 func result(_ shift: Double, conf: Double = 1) -> SpreadResult {
     let q = Quad(Point2(0.2 + shift, 0.1), Point2(0.8 + shift, 0.1), Point2(0.8 + shift, 0.9), Point2(0.2 + shift, 0.9))
-    return SpreadResult(hull: q.corners, spread: q, areaFraction: 0.5, confidence: conf, aspect: 16.0 / 9)
+    return SpreadResult(hull: q.corners, spread: q, areaFraction: 0.5, gutter: nil, left: nil, right: nil, confidence: conf, aspect: 16.0 / 9)
 }
 let tracker = PageTracker()
 check(tracker.update(nil, at: 0) == nil, "no model before any detection")
@@ -93,5 +126,23 @@ check(abs(tracker.model!.spread.corners[0].x - 0.7) < 1e-9, "persistent new layo
 tracker.update(result(0.5, conf: 0.1), at: 1.0)
 check(tracker.model != nil, "low-confidence frame holds the last model")
 check(tracker.update(nil, at: 5.0) == nil, "model drops after a long dropout")
+
+// A spread appearing or vanishing counts as a layout change, not noise
+func spreadResult(split: Bool) -> SpreadResult {
+    var r = result(0)
+    if split {
+        r.gutter = Gutter(top: Point2(0.5, 0.1), bottom: Point2(0.5, 0.9), strength: 0.1)
+        r.left = Quad(Point2(0.2, 0.1), Point2(0.5, 0.1), Point2(0.5, 0.9), Point2(0.2, 0.9))
+        r.right = Quad(Point2(0.5, 0.1), Point2(0.8, 0.1), Point2(0.8, 0.9), Point2(0.5, 0.9))
+    }
+    return r
+}
+let t2 = PageTracker()
+for i in 0..<3 { t2.update(spreadResult(split: true), at: Double(i) * 0.1) }
+check(t2.model?.gutter != nil && t2.model?.left != nil, "tracker carries gutter and pages")
+t2.update(spreadResult(split: false), at: 0.4)
+check(t2.model?.gutter != nil, "one frame without a crease does not drop it")
+for i in 0..<3 { t2.update(spreadResult(split: false), at: 0.5 + Double(i) * 0.1) }
+check(t2.model?.gutter == nil, "persistent loss of the crease changes the layout")
 
 if failures == 0 { print("all checks passed") } else { exit(1) }

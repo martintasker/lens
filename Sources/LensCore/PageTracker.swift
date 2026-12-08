@@ -4,8 +4,33 @@ import Foundation
 struct PageModel {
     var spread: Quad
     var hull: [Point2]
+    /// Present when the region is a two-page spread; then `left` and `right` are set too.
+    var gutter: Gutter?
+    var left: Quad?
+    var right: Quad?
     var confidence: Double
     var aspect: Double
+
+    /// How far this layout is from another (mean normalised corner movement), counting
+    /// a two-page layout against a one-page layout as a very large change.
+    func distance(to o: PageModel) -> Double {
+        var d = spread.distance(to: o.spread)
+        switch (gutter, o.gutter) {
+        case let (a?, b?): d = max(d, a.distance(to: b))
+        case (nil, nil): break
+        default: d = max(d, 1)
+        }
+        return d
+    }
+
+    func blended(toward m: PageModel, _ t: Double) -> PageModel {
+        var r = m
+        r.spread = spread.lerp(to: m.spread, t)
+        if let g = gutter, let mg = m.gutter, let l = left, let ml = m.left, let rr = right, let mr = m.right {
+            r.gutter = g.lerp(to: mg, t); r.left = l.lerp(to: ml, t); r.right = rr.lerp(to: mr, t)
+        }
+        return r
+    }
 }
 
 /// Turns the stream of per-frame detections into a stable model: smooths small
@@ -34,24 +59,21 @@ final class PageTracker {
         guard let r = result, r.confidence >= minConfidence else {
             return expireIfStale(at: time)
         }
-        let measured = PageModel(spread: r.spread, hull: r.hull, confidence: r.confidence, aspect: r.aspect)
+        let measured = PageModel(spread: r.spread, hull: r.hull, gutter: r.gutter, left: r.left, right: r.right,
+                                 confidence: r.confidence, aspect: r.aspect)
 
-        guard var current = model else {
+        guard let current = model else {
             model = measured; lastAccepted = time; resetCandidate()
             return model
         }
 
-        if current.spread.distance(to: measured.spread) <= jumpThreshold {
-            current.spread = current.spread.lerp(to: measured.spread, smoothing)
-            current.hull = measured.hull
-            current.confidence = measured.confidence
-            current.aspect = measured.aspect
-            model = current; lastAccepted = time; resetCandidate()
+        if current.distance(to: measured) <= jumpThreshold {
+            model = current.blended(toward: measured, smoothing); lastAccepted = time; resetCandidate()
             return model
         }
 
         // A jump: ignore it unless the same new layout keeps appearing.
-        if let c = candidate, c.spread.distance(to: measured.spread) <= jumpThreshold {
+        if let c = candidate, c.distance(to: measured) <= jumpThreshold {
             candidateCount += 1
             candidate = measured
         } else {

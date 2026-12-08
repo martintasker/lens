@@ -62,6 +62,12 @@ for path in args.dropFirst(2) {
             i == 0 ? ctx.move(to: pt) : ctx.addLine(to: pt)
         }
         ctx.strokePath()
+        if let g = r.gutter, let l = r.left, let rr = r.right {
+            drawQuad(l, in: ctx, w: frame.width, h: frame.height, color: CGColor(red: 0, green: 0.4, blue: 1, alpha: 1))
+            drawQuad(rr, in: ctx, w: frame.width, h: frame.height, color: CGColor(red: 1, green: 0, blue: 1, alpha: 1))
+            drawQuad(Quad(g.top, g.bottom, g.bottom, g.top), in: ctx, w: frame.width, h: frame.height, color: CGColor(red: 1, green: 1, blue: 1, alpha: 1))
+            print("\(name): gutter strength \(String(format: "%.3f", g.strength))")
+        } else { print("\(name): no gutter") }
         print("\(name): area \(String(format: "%.2f", r.areaFraction)) conf \(String(format: "%.2f", r.confidence))")
     } else { print("\(name): no page") }
     print("\(name): mask covers \(String(format: "%.2f", Double(mask.count) / Double(frame.width * frame.height)))")

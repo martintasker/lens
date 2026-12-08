@@ -5,6 +5,9 @@ import AppKit
 final class OverlayView: NSView {
     private let hullLayer = CAShapeLayer()
     private let quadLayer = CAShapeLayer()
+    private let gutterLayer = CAShapeLayer()
+    private let leftLayer = CAShapeLayer()
+    private let rightLayer = CAShapeLayer()
     private let label = CATextLayer()
 
     var rotated180 = true
@@ -13,7 +16,10 @@ final class OverlayView: NSView {
         super.init(frame: frame)
         wantsLayer = true
         layer?.backgroundColor = nil
-        for (l, color, width) in [(hullLayer, NSColor.yellow, CGFloat(1.5)), (quadLayer, NSColor.red, CGFloat(3))] {
+        let blue = NSColor(calibratedRed: 0.2, green: 0.55, blue: 1, alpha: 1)
+        for (l, color, width) in [(hullLayer, NSColor.yellow, CGFloat(1.5)), (quadLayer, NSColor.red, CGFloat(2)),
+                                  (leftLayer, blue, CGFloat(3)), (rightLayer, NSColor.magenta, CGFloat(3)),
+                                  (gutterLayer, NSColor.white, CGFloat(3))] {
             l.fillColor = nil; l.strokeColor = color.cgColor; l.lineWidth = width; l.lineJoin = .round
             layer?.addSublayer(l)
         }
@@ -30,7 +36,7 @@ final class OverlayView: NSView {
 
     func show(_ model: PageModel?) {
         guard let model = model else {
-            hullLayer.path = nil; quadLayer.path = nil
+            for l in [hullLayer, quadLayer, gutterLayer, leftLayer, rightLayer] { l.path = nil }
             label.string = " no page "; label.frame = CGRect(x: 12, y: bounds.height - 30, width: 90, height: 20)
             return
         }
@@ -48,8 +54,11 @@ final class OverlayView: NSView {
         CATransaction.begin(); CATransaction.setDisableActions(true)
         hullLayer.path = path(model.hull)
         quadLayer.path = path(model.spread.corners)
-        label.string = String(format: " page  conf %.2f ", model.confidence)
-        label.frame = CGRect(x: 12, y: bounds.height - 30, width: 170, height: 20)
+        leftLayer.path = model.left.map { path($0.corners) }
+        rightLayer.path = model.right.map { path($0.corners) }
+        gutterLayer.path = model.gutter.map { path([$0.top, $0.bottom]) }
+        label.string = String(format: model.gutter == nil ? " one page  conf %.2f " : " spread  conf %.2f ", model.confidence)
+        label.frame = CGRect(x: 12, y: bounds.height - 30, width: 190, height: 20)
         CATransaction.commit()
     }
 }
